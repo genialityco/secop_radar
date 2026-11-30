@@ -12,14 +12,12 @@ ingress:
     - component:
         name: radar-secop-api
       match:
-        authority:
-          exact: ""
         path:
           prefix: /
 services:
   - name: radar-secop-api
     github:
-      repo: CAMBIAR/radar-secop
+      repo: genialityco/secop_radar
       branch: main
       deploy_on_push: true
     source_dir: /
