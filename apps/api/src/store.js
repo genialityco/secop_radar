@@ -29,6 +29,8 @@ const docAProceso = (d) => aJson({ id: d.id, ...d.data() });
 function datosSecop(p) {
   const datos = { ...p };
   for (const k of CAMPOS_INTERNOS) delete datos[k];
+  // Una adjudicación ya registrada no se borra porque una verificación posterior falle o no la vea.
+  if (!datos.avance) delete datos.avance;
   return datos;
 }
 
@@ -174,6 +176,18 @@ export async function actualizarSeguimiento(id, { estadoInterno, responsable, no
     tx.update(ref, cambios);
   });
   return obtenerProceso(id);
+}
+
+/** Guarda lo que se averiguó sobre adjudicación/evaluación (Map id → avance). */
+export async function guardarAvance(avance) {
+  const pares = [...avance.entries()];
+  for (let i = 0; i < pares.length; i += LOTE) {
+    const lote = db.batch();
+    for (const [id, a] of pares.slice(i, i + LOTE)) {
+      lote.set(col.procesos.doc(id), { avance: a, actualizado: FieldValue.serverTimestamp() }, { merge: true });
+    }
+    await lote.commit();
+  }
 }
 
 export async function conteoPorEstado() {

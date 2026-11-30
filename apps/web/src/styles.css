@@ -136,6 +136,10 @@ label.check input { width: auto; }
 .tarjeta .acc { grid-column: 1 / -1; display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; border-top: 1px dashed var(--borde); padding-top: .6rem; }
 .cierre-urg { color: var(--rojo); font-weight: 700; }
 .cierre-pronto { color: var(--ambar); font-weight: 600; }
+.avance { margin: .35rem 0 .1rem; padding: .35rem .6rem; border-radius: 6px; font-size: .8rem; background: var(--rojo-suave); color: var(--rojo); }
+.avance.avance-evaluacion, .avance.avance-suspendido { background: #fff4e6; color: #8a4100; }
+.avance .docs { display: block; margin-top: .15rem; color: var(--tinta-2); overflow-wrap: anywhere; }
+.avance .docs a { color: inherit; }
 .cierre-pasado { color: var(--tinta-2); text-decoration: line-through; }
 .vacio { text-align: center; padding: 2.5rem 1rem; color: var(--tinta-2); background: var(--superficie); border: 1px dashed var(--borde); border-radius: var(--radio); }
 

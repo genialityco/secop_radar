@@ -3,9 +3,10 @@ import cron from 'node-cron';
 import { diaColombia, fechaColombia } from '@secop/shared';
 import { db, col } from './firebase.js';
 import {
-  getAjustes, guardarEncontrados, iniciarEjecucion, terminarEjecucion, listarProcesos, registrarEnvios,
+  getAjustes, guardarAvance, guardarEncontrados, iniciarEjecucion, terminarEjecucion, listarProcesos, registrarEnvios,
 } from './store.js';
 import { buscarProcesos } from './secop.js';
+import { verificarAvance } from './avance.js';
 import { enviarAlerta, motivoNoListo } from './notificar.js';
 
 const contar = (lista, clave) => lista.reduce((acc, x) => {
@@ -15,6 +16,31 @@ const contar = (lista, clave) => lista.reduce((acc, x) => {
 
 let enCurso = null;
 
+const ACTIVOS = ['nuevo', 'interesante', 'cotizando', 'ofertado'];
+const VENTANA_REVISION_MS = 60 * 86_400_000;
+
+/**
+ * Lo que ya está en la Bandeja o en seguimiento puede haberse adjudicado después de
+ * guardarlo: se vuelve a verificar y se marca, para ocultarlo y no recordar su cierre.
+ */
+export async function revisarGuardados() {
+  const [nuevos, seguimiento] = await Promise.all([
+    listarProcesos({ estado: 'nuevo' }),
+    listarProcesos({ estado: 'seguimiento' }),
+  ]);
+  const limite = Date.now() - VENTANA_REVISION_MS;
+  const pendientes = [...nuevos, ...seguimiento].filter((p) => ACTIVOS.includes(p.estadoInterno)
+    && (!p.avance || p.avance.estado === 'evaluacion') // de evaluación puede pasar a adjudicado
+    && (p.estadoInterno !== 'nuevo' || !p.publicado || new Date(`${p.publicado}Z`).getTime() > limite));
+  const { avance, errores } = await verificarAvance(pendientes.map((p) => ({ id: p.id, portafolio: p.portafolio })));
+  const cambiados = new Map([...avance].filter(([id, a]) => {
+    const antes = pendientes.find((p) => p.id === id)?.avance;
+    return !antes || antes.estado !== a.estado;
+  }));
+  await guardarAvance(cambiados);
+  return { revisados: pendientes.length, marcados: cambiados.size, errores };
+}
+
 export async function ejecutarAlerta({ origen = 'manual', enviar = true, usuario = null } = {}) {
   if (enCurso) return enCurso; // evita dos ejecuciones simultáneas en esta instancia
   enCurso = (async () => {
@@ -22,10 +48,14 @@ export async function ejecutarAlerta({ origen = 'manual', enviar = true, usuario
     const { alerta } = ajustes;
     const idEjec = await iniciarEjecucion(origen, usuario);
     try {
-      const { resultados, truncado } = await buscarProcesos(ajustes, {
+      // Primero lo guardado (así los recordatorios de cierre ya saben si se adjudicó)
+      const guardados = await revisarGuardados().catch((e) => ({ revisados: 0, marcados: 0, errores: [e.message] }));
+
+      const { resultados, truncado, descartadosPorAvance, avisoAvance } = await buscarProcesos(ajustes, {
         dias: alerta.diasAtras,
         soloAbiertos: true,
         valorMin: alerta.valorMinimo || undefined,
+        puntajeMinimo: alerta.puntajeMinimo,
       });
       const relevantes = resultados.filter((p) => p.puntaje >= alerta.puntajeMinimo);
       const idsNuevos = await guardarEncontrados(relevantes, { ejecucionId: idEjec });
@@ -35,7 +65,7 @@ export async function ejecutarAlerta({ origen = 'manual', enviar = true, usuario
       const ahora = Date.now();
       const porCerrar = alerta.avisarCierres
         ? (await listarProcesos({ estado: 'seguimiento' })).filter((p) => {
-          if (!['interesante', 'cotizando'].includes(p.estadoInterno) || !p.cierre) return false;
+          if (!['interesante', 'cotizando'].includes(p.estadoInterno) || !p.cierre || p.avance) return false;
           const faltan = fechaColombia(p.cierre).getTime() - ahora;
           return faltan > 0 && faltan < 48 * 3_600_000;
         })
@@ -45,6 +75,7 @@ export async function ejecutarAlerta({ origen = 'manual', enviar = true, usuario
       let numeros = 0;
       const errores = [];
       const avisos = [];
+      if (avisoAvance || guardados.errores.length) avisos.push(avisoAvance || 'No se pudo verificar la adjudicación de lo guardado');
       if (enviar && (nuevos.length || porCerrar.length)) {
         const motivo = motivoNoListo(alerta);
         if (motivo) {
@@ -64,6 +95,9 @@ export async function ejecutarAlerta({ origen = 'manual', enviar = true, usuario
         encontrados: relevantes.length,
         nuevos: nuevos.length,
         porCerrar: porCerrar.length,
+        // Ya adjudicados / en evaluación: los que no se avisaron y los guardados que se marcaron
+        descartadosPorAvance: descartadosPorAvance || 0,
+        guardadosMarcados: guardados.marcados,
         mensajes,
         numeros,
         canal: alerta.canal,

@@ -48,6 +48,10 @@ services:
       - key: SOCRATA_APP_TOKEN
         scope: RUN_TIME
         type: SECRET
+      # "SECOP II - Archivos Descarga" (uno por año): documentos de adjudicación
+      - key: SECOP_ARCHIVOS_DATASETS
+        scope: RUN_TIME
+        value: dmgg-8hin
       # WhatsApp, canal "API oficial" (Cloud API de Meta)
       - key: WHATSAPP_PHONE_NUMBER_ID
         scope: RUN_TIME

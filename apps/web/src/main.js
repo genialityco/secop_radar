@@ -43,6 +43,25 @@ function cierreHtml(iso) {
 
 const cierreMs = (p) => fechaCol(p.cierre)?.getTime() ?? Infinity;
 
+// ¿Ya no está disponible? (adjudicado, en evaluación o cancelado según SECOP o sus documentos)
+const ETIQUETA_AVANCE = {
+  adjudicado: 'Ya adjudicado',
+  evaluacion: 'En evaluación: ofertas cerradas',
+  cancelado: 'Cancelado',
+  suspendido: 'Suspendido',
+};
+function avanceHtml(a) {
+  if (!a) return '';
+  const partes = [ETIQUETA_AVANCE[a.estado] || a.estado];
+  if (a.proveedor) partes.push(`a ${a.proveedor}`);
+  if (a.valor) partes.push(`por ${pesos(a.valor)}`);
+  const docs = (a.documentos || []).slice(0, 3).map((d) => (d.url
+    ? `<a href="${esc(d.url)}" target="_blank" rel="noopener" title="Puede pedir captcha en SECOP">${esc(d.nombre)}</a>`
+    : esc(d.nombre))).join(' · ');
+  return `<div class="avance avance-${esc(a.estado)}" title="Según ${a.fuente === 'documentos' ? 'los documentos publicados en SECOP' : 'el estado en los datos abiertos de SECOP'} (${esc(a.razon)})">
+    <b>${esc(partes.join(' '))}</b>${docs ? `<span class="docs">${docs}</span>` : ''}</div>`;
+}
+
 // ---------- tarjetas ----------
 function tarjeta(p, { modo }) {
   const acciones = modo === 'buscar'
@@ -51,9 +70,10 @@ function tarjeta(p, { modo }) {
        <button class="btn peq" data-acc="cotizando">Cotizando</button>
        <button class="btn peq peligro" data-acc="descartado">Descartar</button>`;
   return `
-  <article class="tarjeta${p.excluidoPor ? ' excluida' : ''}" data-id="${esc(p.id)}">
+  <article class="tarjeta${p.excluidoPor || p.avance ? ' excluida' : ''}" data-id="${esc(p.id)}">
     <div>
       <h3>${esc(p.nombre)}</h3>
+      ${avanceHtml(p.avance)}
       <div class="meta">${esc(p.entidad)}${p.departamento ? ` · ${esc(p.departamento)}` : ''}${p.ciudad && p.ciudad !== p.departamento ? `, ${esc(p.ciudad)}` : ''}</div>
       ${p.descripcion && p.descripcion !== p.nombre ? `<div class="desc">${esc(p.descripcion)}</div>` : ''}
       <div class="datos">
@@ -135,11 +155,12 @@ function pintarKpis() {
   const activos = todos.filter((p) => ['interesante', 'cotizando'].includes(p.estadoInterno));
   const ahora = Date.now();
   const cierran = activos.filter((p) => { const ms = cierreMs(p) - ahora; return ms > 0 && ms < 48 * 3.6e6; }).length;
-  const minima = estado.bandeja.filter((p) => p.modalidad === 'Mínima cuantía').length;
+  const disponibles = estado.bandeja.filter((p) => !p.avance);
+  const minima = disponibles.filter((p) => p.modalidad === 'Mínima cuantía').length;
   const ult = estado.info?.ultimaEjecucion;
   const kpi = (v, l, cls = '') => `<div class="kpi ${cls}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
   $('#kpis').innerHTML = [
-    kpi(estado.bandeja.length, 'Nuevas sin revisar'),
+    kpi(disponibles.length, 'Nuevas sin revisar'),
     kpi(minima, 'De mínima cuantía (sin RUP)'),
     kpi(activos.length, 'Interesantes / cotizando'),
     kpi(cierran, 'Cierran en menos de 48 h', cierran ? 'alerta' : ''),
@@ -151,7 +172,7 @@ function pintarBandeja() {
   const orden = $('#orden-bandeja').value;
   const ocultarCerrados = $('#ocultar-cerrados').checked;
   const ahora = Date.now();
-  const lista = estado.bandeja.filter((p) => !ocultarCerrados || cierreMs(p) > ahora).sort((a, b) => {
+  const lista = estado.bandeja.filter((p) => !ocultarCerrados || (cierreMs(p) > ahora && !p.avance)).sort((a, b) => {
     if (orden === 'cierre') return cierreMs(a) - cierreMs(b);
     if (orden === 'publicado') return String(b.publicado).localeCompare(String(a.publicado));
     return b.puntaje - a.puntaje;
@@ -189,7 +210,7 @@ $('#btn-ejecutar').addEventListener('click', async () => {
   b.textContent = 'Revisando SECOP…';
   try {
     const r = await api('/api/alertas/ejecutar', { method: 'POST', body: { enviar: true } });
-    toast(`${r.nuevos} oportunidades nuevas de ${r.encontrados} relevantes${r.enviado ? ` · enviado por ${r.enviado}` : ''}${r.error ? ` · ${r.error}` : ''}`, Boolean(r.error));
+    toast(`${r.nuevos} oportunidades nuevas de ${r.encontrados} relevantes${r.descartadosPorAvance ? ` · ${r.descartadosPorAvance} omitidas por ya estar adjudicadas o en evaluación` : ''}${r.guardadosMarcados ? ` · ${r.guardadosMarcados} guardadas marcadas como adjudicadas` : ''}${r.enviado ? ` · enviado por ${r.enviado}` : ''}${r.error ? ` · ${r.error}` : ''}`, Boolean(r.error));
     await cargarInfo();
     activarTab('bandeja');
   } catch (e) {
@@ -234,6 +255,8 @@ $('#form-buscar').addEventListener('submit', async (e) => {
     const r = await api('/api/buscar', { method: 'POST', body: cuerpo });
     estado.busqueda = r.resultados;
     $('#estado-buscar').innerHTML = `<b>${r.resultados.length}</b> procesos relevantes (de ${r.consultados} revisados) en ${((performance.now() - t0) / 1000).toFixed(1)} s.`
+      + (r.descartadosPorAvance ? ` Se ocultaron <b>${r.descartadosPorAvance}</b> que SECOP aún muestra como publicados pero ya tienen adjudicación, evaluación o cancelación (desmarque "Solo procesos abiertos" para verlos).` : '')
+      + (r.avisoAvance ? ` <b>${esc(r.avisoAvance)}</b>` : '')
       + (r.truncado ? ' <b>Hay más resultados de los que se muestran:</b> reduzca el rango de días o agregue filtros.' : '');
     $('#lista-buscar').innerHTML = r.resultados.length
       ? r.resultados.slice(0, 300).map((p) => tarjeta(p, { modo: 'buscar' })).join('')
@@ -289,6 +312,7 @@ async function cargarSeguimiento() {
       <tr data-id="${esc(p.id)}">
         <td><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.nombre.slice(0, 140))}</a>
           <div class="ayuda" style="margin:.2rem 0 0">${esc(p.entidad)}</div>
+          ${avanceHtml(p.avance)}
           ${ultimoCambio(p)}</td>
         <td>${esc(p.modalidad)}<br><b>${esc(pesos(p.precioBase))}</b></td>
         <td>${cierreHtml(p.cierre)}</td>

@@ -114,6 +114,17 @@ Usa la librería [Baileys](https://github.com/WhiskeySockets/Baileys), con la mi
 
 Cada palabra encontrada suma el peso de su perfil (el doble si aparece en el nombre del proceso, con un tope por perfil). Hay puntos extra por modalidad (mínima cuantía +3, régimen especial con ofertas +2, régimen especial y sondeos +1) y por encajar en más de un perfil a la vez. La alerta solo avisa de los procesos con un puntaje igual o mayor al mínimo configurado (6 por defecto).
 
+## Procesos ya adjudicados
+
+En los datos abiertos muchos procesos siguen como "Publicado" aunque la entidad ya los adjudicó. Por eso, antes de mostrar o avisar un proceso, el radar cruza su portafolio (`CO1.BDOS…`) con:
+
+1. Las demás filas del mismo proceso en *SECOP II - Procesos*: `adjudicado = Si`, o estado Seleccionado, Evaluación, Cancelado o Suspendido.
+2. Los archivos que subió la entidad en *SECOP II - Archivos Descarga* (`dmgg-8hin`, 2026): resolución de adjudicación, aceptación de oferta, contrato, acta de inicio, registro presupuestal, informe de evaluación, acta de cierre… Se ignoran minutas, anexos, formatos, pliegos y estudios previos.
+
+Con *Solo procesos abiertos* (Buscar) y en la alerta, esos procesos no aparecen. Lo que ya estaba en la Bandeja o en seguimiento se vuelve a verificar en cada revisión: se marca con el motivo y los documentos, se oculta de la Bandeja y no recibe recordatorio de cierre.
+
+El dataset de archivos es uno por año: en 2027 agregue el nuevo en `SECOP_ARCHIVOS_DATASETS`, separado por coma. Se detecta por el nombre del archivo: si la entidad lo sube con un nombre genérico, no se ve hasta que SECOP cambie el estado.
+
 ## Limitaciones
 
 - **Los datos abiertos llegan con retraso:** el dataset `p6dx-8zbt` suele ir entre 1 y 3 días detrás de SECOP II. En mínima cuantía el plazo para ofertar puede ser de un día hábil. El radar prioriza la revisión diaria en SECOP II, pero no la reemplaza.
