@@ -22,7 +22,12 @@ app.disable('x-powered-by');
 app.set('trust proxy', true);
 app.use(express.json({ limit: '1mb' }));
 
-const origenes = (process.env.WEB_ORIGINS || 'http://localhost:5173').split(',').map((o) => o.trim()).filter(Boolean);
+// El navegador manda el origen sin "/" final: se quita por si se configuró con él.
+const origenes = (process.env.WEB_ORIGINS || 'http://localhost:5173')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+console.log('[cors] orígenes permitidos:', origenes.join(', '));
 app.use(cors({ origin: origenes }));
 
 app.get('/health', (_req, res) => res.json({ ok: true, at: new Date().toISOString() }));
