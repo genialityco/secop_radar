@@ -232,3 +232,13 @@ label.check input { width: auto; }
 .filtros-bandeja .campo.fila { gap: .6rem 1rem; }
 .barra-der > label { display: inline-flex; align-items: center; gap: .5rem; font-size: .88rem; color: var(--tinta-2); white-space: nowrap; }
 .barra-der > label select { width: auto; padding: .4rem .5rem; }
+
+/* Paginación */
+.paginacion { display: flex; align-items: center; justify-content: space-between; gap: .75rem 1rem; flex-wrap: wrap; margin: 1rem 0 .5rem; }
+.pag-info { color: var(--tinta-2); font-size: .88rem; }
+.pag-botones { display: flex; gap: .3rem; flex-wrap: wrap; align-items: center; }
+.pag-botones .btn { min-width: 2.2rem; }
+.pag-botones .btn:disabled { opacity: .45; cursor: default; }
+.pag-puntos { color: var(--tinta-2); padding: 0 .2rem; }
+.paginacion > label { display: inline-flex; align-items: center; gap: .5rem; font-size: .88rem; color: var(--tinta-2); white-space: nowrap; }
+.paginacion > label select { width: auto; padding: .3rem .45rem; }

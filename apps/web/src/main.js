@@ -173,7 +173,7 @@ function pintarKpis() {
 const plegarTxt = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const CLAVE_FILTROS = 'radar.filtrosBandeja';
 const CAMPOS_FILTRO = ['orden-bandeja', 'fb-texto', 'fb-depto', 'fb-ciudad', 'fb-modalidad', 'fb-perfil', 'fb-cierre',
-  'fb-publicado', 'fb-puntaje', 'fb-valor-min', 'fb-valor-max', 'ocultar-cerrados', 'fb-sin-valor'];
+  'fb-publicado', 'fb-puntaje', 'fb-valor-min', 'fb-valor-max', 'ocultar-cerrados', 'fb-sin-valor', 'pag-tamano'];
 const valorCampo = (id) => { const el = $(`#${id}`); return el.type === 'checkbox' ? el.checked : el.value; };
 
 function guardarFiltros() {
@@ -277,28 +277,78 @@ function ordenarBandeja(lista) {
   return lista.sort((a, b) => cmp(a, b) || (b.puntaje || 0) - (a.puntaje || 0) || pub(b).localeCompare(pub(a)));
 }
 
-function pintarBandeja() {
+// Paginación (en el navegador): la página se reinicia al cambiar filtros u orden.
+let paginaBandeja = 1;
+const tamanoPagina = () => Number($('#pag-tamano').value) || 20;
+
+/** Números de página con "…": 1 … 4 5 [6] 7 8 … 20 */
+function numerosPagina(actual, total) {
+  const ver = new Set([1, total, actual - 2, actual - 1, actual, actual + 1, actual + 2].filter((n) => n >= 1 && n <= total));
+  const nums = [...ver].sort((a, b) => a - b);
+  const salida = [];
+  nums.forEach((n, i) => {
+    if (i && n - nums[i - 1] > 1) salida.push(n - nums[i - 1] === 2 ? n - 1 : '…');
+    salida.push(n);
+  });
+  return salida;
+}
+
+function pintarPaginacion(totalItems) {
+  const nav = $('#pag-bandeja');
+  const paginas = Math.max(1, Math.ceil(totalItems / tamanoPagina()));
+  nav.hidden = totalItems <= 10; // con pocos no hace falta (el selector sigue disponible desde 11)
+  if (nav.hidden) return;
+  const desde = (paginaBandeja - 1) * tamanoPagina() + 1;
+  const hasta = Math.min(totalItems, paginaBandeja * tamanoPagina());
+  $('#pag-info').textContent = `${desde}–${hasta} de ${totalItems}`;
+  const boton = (pag, texto, { actual = false, deshabilitado = false, etiqueta = '' } = {}) => `<button type="button" class="btn peq${actual ? ' primario' : ''}" data-pagina="${pag}" ${deshabilitado ? 'disabled' : ''} ${actual ? 'aria-current="page"' : ''} ${etiqueta ? `aria-label="${etiqueta}"` : ''}>${texto}</button>`;
+  $('#pag-botones').innerHTML = paginas <= 1 ? '' : [
+    boton(paginaBandeja - 1, '‹ Anterior', { deshabilitado: paginaBandeja === 1, etiqueta: 'Página anterior' }),
+    ...numerosPagina(paginaBandeja, paginas).map((n) => (n === '…' ? '<span class="pag-puntos">…</span>' : boton(n, n, { actual: n === paginaBandeja, etiqueta: `Página ${n}` }))),
+    boton(paginaBandeja + 1, 'Siguiente ›', { deshabilitado: paginaBandeja === paginas, etiqueta: 'Página siguiente' }),
+  ].join('');
+}
+
+/** reiniciar: volver a la página 1 (filtros u orden nuevos). Con false se conserva la página. */
+function pintarBandeja(reiniciar = true) {
   pintarOpcionesBandeja();
   const lista = ordenarBandeja(filtrarBandeja());
   estado.bandejaVisible = lista;
   const total = estado.bandeja.length;
   const valor = lista.reduce((s, p) => s + (p.precioBase || 0), 0);
   $('#fb-resumen').innerHTML = total
-    ? `Mostrando <b>${lista.length}</b> de ${total}${valor ? ` · ${esc(pesos(valor))} en total` : ''}`
+    ? `<b>${lista.length}</b> de ${total} cumplen los filtros${valor ? ` · ${esc(pesos(valor))} en total` : ''}`
     : '';
   $('#fb-descartar').disabled = !lista.length;
+  $('#fb-descartar').textContent = lista.length ? `Descartar los ${lista.length} filtrados` : 'Descartar los filtrados';
   guardarFiltros();
-  $('#lista-bandeja').innerHTML = lista.length
-    ? lista.map((p) => tarjeta(p, { modo: 'bandeja' })).join('')
+
+  const paginas = Math.max(1, Math.ceil(lista.length / tamanoPagina()));
+  if (reiniciar !== false) paginaBandeja = 1; // también cuando llega un evento (change)
+  paginaBandeja = Math.min(Math.max(1, paginaBandeja), paginas);
+  const pagina = lista.slice((paginaBandeja - 1) * tamanoPagina(), paginaBandeja * tamanoPagina());
+
+  $('#lista-bandeja').innerHTML = pagina.length
+    ? pagina.map((p) => tarjeta(p, { modo: 'bandeja' })).join('')
     : total
       ? '<div class="vacio">Ninguna oportunidad cumple estos filtros.<br><button class="btn peq" type="button" data-limpiar>Limpiar filtros</button></div>'
       : '<div class="vacio">No hay oportunidades nuevas sin revisar.<br>Use <b>Revisar SECOP ahora</b> o espere la alerta diaria.</div>';
+  pintarPaginacion(lista.length);
 }
+
+$('#pag-botones').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-pagina]');
+  if (!b || b.disabled) return;
+  paginaBandeja = Number(b.dataset.pagina);
+  pintarBandeja(false);
+  $('#lista-bandeja').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+$('#pag-tamano').addEventListener('change', () => pintarBandeja(true));
 
 function limpiarFiltrosBandeja() {
   for (const id of CAMPOS_FILTRO) {
     const el = $(`#${id}`);
-    if (id === 'orden-bandeja') continue;
+    if (id === 'orden-bandeja' || id === 'pag-tamano') continue;
     if (el.type === 'checkbox') el.checked = id === 'ocultar-cerrados';
     else el.value = '';
   }
@@ -323,7 +373,7 @@ $('#fb-limpiar').addEventListener('click', limpiarFiltrosBandeja);
 $('#fb-descartar').addEventListener('click', async () => {
   const ids = (estado.bandejaVisible || []).map((p) => p.id);
   if (!ids.length) return;
-  if (!confirm(`¿Marcar como descartadas las ${ids.length} oportunidades que se están mostrando?\n\nSalen de la Bandeja; se pueden recuperar desde Seguimiento → Descartado.`)) return;
+  if (!confirm(`¿Marcar como descartadas las ${ids.length} oportunidades que cumplen los filtros (todas las páginas)?\n\nSalen de la Bandeja; se pueden recuperar desde Seguimiento → Descartado.`)) return;
   const b = $('#fb-descartar');
   b.disabled = true;
   try {
@@ -350,7 +400,7 @@ $('#lista-bandeja').addEventListener('click', async (e) => {
   try {
     await api(`/api/procesos/${encodeURIComponent(id)}`, { method: 'PATCH', body: { estadoInterno: b.dataset.acc } });
     estado.bandeja = estado.bandeja.filter((p) => p.id !== id);
-    pintarBandeja();
+    pintarBandeja(false);
     toast(`Marcado como ${ETIQUETA_ESTADO[b.dataset.acc].toLowerCase()}`);
     await cargarInfo();
     estado.seguimiento = await api('/api/procesos');

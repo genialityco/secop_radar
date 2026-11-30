@@ -131,11 +131,23 @@
             <span class="espacio"></span>
             <span id="fb-resumen" class="ayuda" style="margin:0"></span>
             <button id="fb-limpiar" class="btn peq" type="button">Limpiar filtros</button>
-            <button id="fb-descartar" class="btn peq peligro" type="button" title="Marca como descartados todos los que se están mostrando">Descartar los mostrados</button>
+            <button id="fb-descartar" class="btn peq peligro" type="button" title="Marca como descartados todos los que cumplen los filtros (en todas las páginas)">Descartar los filtrados</button>
           </div>
         </div>
       </div>
       <div id="lista-bandeja" class="lista"></div>
+      <nav id="pag-bandeja" class="paginacion" aria-label="Páginas de la Bandeja" hidden>
+        <span id="pag-info" class="pag-info"></span>
+        <div id="pag-botones" class="pag-botones"></div>
+        <label>Por página
+          <select id="pag-tamano">
+            <option value="10">10</option>
+            <option value="20" selected>20</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+        </label>
+      </nav>
     </section>
 
     <!-- BUSCAR -->
