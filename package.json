@@ -11,6 +11,7 @@
     "dev:api": "npm run dev -w @secop/api",
     "dev:web": "npm run dev -w @secop/web",
     "build": "npm run build -w @secop/web",
+    "start": "npm run start -w @secop/api",
     "alerta": "npm run alerta -w @secop/api --"
   },
   "engines": {
