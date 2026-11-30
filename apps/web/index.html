@@ -53,17 +53,88 @@
       <div class="barra">
         <h2>Nuevas oportunidades</h2>
         <div class="barra-der">
-          <label class="check"><input id="ocultar-cerrados" type="checkbox" checked> Ocultar los cerrados o ya adjudicados</label>
           <label>Ordenar
             <select id="orden-bandeja">
               <option value="puntaje">Mayor puntaje</option>
               <option value="cierre">Cierre más próximo</option>
-              <option value="publicado">Más recientes</option>
+              <option value="cierre-desc">Cierre más lejano</option>
+              <option value="publicado">Publicados más recientes</option>
+              <option value="publicado-asc">Publicados más antiguos</option>
+              <option value="valor-desc">Mayor valor</option>
+              <option value="valor-asc">Menor valor</option>
+              <option value="entidad">Entidad (A–Z)</option>
+              <option value="ubicacion">Departamento y ciudad (A–Z)</option>
             </select>
           </label>
         </div>
       </div>
       <p class="ayuda">Lo que encontró la alerta diaria y nadie ha revisado todavía. Márquelo como <b>interesante</b> o <b>descártelo</b> para que salga de aquí.</p>
+      <div class="panel filtros-bandeja">
+        <div class="filtros" id="filtros-bandeja">
+          <div class="campo">
+            <label for="fb-texto">Buscar</label>
+            <input id="fb-texto" type="search" placeholder="Nombre, entidad o descripción">
+          </div>
+          <div class="campo">
+            <label for="fb-depto">Departamento</label>
+            <select id="fb-depto"></select>
+          </div>
+          <div class="campo">
+            <label for="fb-ciudad">Ciudad</label>
+            <select id="fb-ciudad"></select>
+          </div>
+          <div class="campo">
+            <label for="fb-modalidad">Modalidad</label>
+            <select id="fb-modalidad"></select>
+          </div>
+          <div class="campo">
+            <label for="fb-perfil">Perfil</label>
+            <select id="fb-perfil"></select>
+          </div>
+          <div class="campo">
+            <label for="fb-cierre">Cierre</label>
+            <select id="fb-cierre">
+              <option value="">Cualquiera</option>
+              <option value="48h">Cierra en menos de 48 h</option>
+              <option value="7d">Cierra en los próximos 7 días</option>
+              <option value="15d">Cierra en los próximos 15 días</option>
+              <option value="con">Con fecha de cierre</option>
+              <option value="sin">Sin fecha de cierre (ver en SECOP)</option>
+            </select>
+          </div>
+          <div class="campo">
+            <label for="fb-publicado">Publicado</label>
+            <select id="fb-publicado">
+              <option value="">Cualquier fecha</option>
+              <option value="1">Último día</option>
+              <option value="3">Últimos 3 días</option>
+              <option value="7">Última semana</option>
+              <option value="15">Últimos 15 días</option>
+              <option value="30">Último mes</option>
+            </select>
+          </div>
+          <div class="campo">
+            <label for="fb-puntaje">Puntaje mínimo</label>
+            <input id="fb-puntaje" type="number" min="0" step="1" placeholder="0">
+          </div>
+          <div class="campo">
+            <label for="fb-valor-min">Valor mínimo (COP)</label>
+            <input id="fb-valor-min" type="number" min="0" step="1000000" placeholder="0">
+          </div>
+          <div class="campo">
+            <label for="fb-valor-max">Valor máximo (COP)</label>
+            <input id="fb-valor-max" type="number" min="0" step="1000000" placeholder="sin límite">
+          </div>
+          <div class="campo ancho fila">
+            <label class="check"><input id="ocultar-cerrados" type="checkbox" checked> Ocultar los cerrados o ya adjudicados</label>
+            <label class="check"><input id="fb-sin-valor" type="checkbox"> Incluir los que no tienen valor</label>
+            <span class="espacio"></span>
+            <span id="fb-resumen" class="ayuda" style="margin:0"></span>
+            <button id="fb-limpiar" class="btn peq" type="button">Limpiar filtros</button>
+            <button id="fb-descartar" class="btn peq peligro" type="button" title="Marca como descartados todos los que se están mostrando">Descartar los mostrados</button>
+          </div>
+        </div>
+      </div>
       <div id="lista-bandeja" class="lista"></div>
     </section>
 

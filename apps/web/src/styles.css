@@ -224,3 +224,11 @@ label.check input { width: auto; }
   .perfil-ed { grid-template-columns: 1fr 1fr; }
   main { padding: 1rem; }
 }
+
+/* Filtros de la Bandeja */
+.filtros-bandeja { padding: .85rem 1rem; }
+.filtros-bandeja .filtros { grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: .6rem .8rem; }
+.filtros-bandeja input, .filtros-bandeja select { padding: .4rem .5rem; font-size: .88rem; }
+.filtros-bandeja .campo.fila { gap: .6rem 1rem; }
+.barra-der > label { display: inline-flex; align-items: center; gap: .5rem; font-size: .88rem; color: var(--tinta-2); white-space: nowrap; }
+.barra-der > label select { width: auto; padding: .4rem .5rem; }

@@ -155,7 +155,8 @@ function pintarKpis() {
   const activos = todos.filter((p) => ['interesante', 'cotizando'].includes(p.estadoInterno));
   const ahora = Date.now();
   const cierran = activos.filter((p) => { const ms = cierreMs(p) - ahora; return ms > 0 && ms < 48 * 3.6e6; }).length;
-  const disponibles = estado.bandeja.filter((p) => !p.avance);
+  // Disponibles: sin adjudicación y sin fecha de cierre pasada
+  const disponibles = estado.bandeja.filter((p) => !p.avance && cierreMs(p) > Date.now());
   const minima = disponibles.filter((p) => p.modalidad === 'Mínima cuantía').length;
   const ult = estado.info?.ultimaEjecucion;
   const kpi = (v, l, cls = '') => `<div class="kpi ${cls}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
@@ -168,23 +169,180 @@ function pintarKpis() {
   ].join('');
 }
 
-function pintarBandeja() {
-  const orden = $('#orden-bandeja').value;
-  const ocultarCerrados = $('#ocultar-cerrados').checked;
+// ----- filtros y orden de la Bandeja (en el navegador, sobre lo ya cargado) -----
+const plegarTxt = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const CLAVE_FILTROS = 'radar.filtrosBandeja';
+const CAMPOS_FILTRO = ['orden-bandeja', 'fb-texto', 'fb-depto', 'fb-ciudad', 'fb-modalidad', 'fb-perfil', 'fb-cierre',
+  'fb-publicado', 'fb-puntaje', 'fb-valor-min', 'fb-valor-max', 'ocultar-cerrados', 'fb-sin-valor'];
+const valorCampo = (id) => { const el = $(`#${id}`); return el.type === 'checkbox' ? el.checked : el.value; };
+
+function guardarFiltros() {
+  try { localStorage.setItem(CLAVE_FILTROS, JSON.stringify(Object.fromEntries(CAMPOS_FILTRO.map((id) => [id, valorCampo(id)])))); } catch { /* sin almacenamiento */ }
+}
+function restaurarFiltros() {
+  let guardado = {};
+  try { guardado = JSON.parse(localStorage.getItem(CLAVE_FILTROS) || '{}'); } catch { /* nada */ }
+  for (const [id, v] of Object.entries(guardado)) {
+    const el = $(`#${id}`);
+    if (!el) continue;
+    if (el.type === 'checkbox') el.checked = Boolean(v);
+    else {
+      el.value = v;
+      // Selects que se llenan al cargar los datos: se aplica cuando existan sus opciones
+      if (el.tagName === 'SELECT' && el.value !== v) el.dataset.pendiente = v;
+    }
+  }
+}
+
+/** Opciones de un select con conteo, conservando lo elegido aunque ya no haya datos. */
+function opcionesConConteo(sel, todos, valores, etiquetaTodos) {
+  const actual = sel.dataset.pendiente ?? sel.value;
+  delete sel.dataset.pendiente;
+  const conteo = new Map();
+  for (const v of valores) if (v) conteo.set(v, (conteo.get(v) || 0) + 1);
+  if (actual && !conteo.has(actual)) conteo.set(actual, 0);
+  sel.innerHTML = `<option value="">${esc(etiquetaTodos)} (${todos})</option>`
+    + [...conteo].sort((a, b) => a[0].localeCompare(b[0], 'es')).map(([v, n]) => `<option value="${esc(v)}">${esc(v)} (${n})</option>`).join('');
+  sel.value = actual || '';
+}
+
+const visiblesBase = () => {
+  const ocultar = $('#ocultar-cerrados').checked;
   const ahora = Date.now();
-  const lista = estado.bandeja.filter((p) => !ocultarCerrados || (cierreMs(p) > ahora && !p.avance)).sort((a, b) => {
-    if (orden === 'cierre') return cierreMs(a) - cierreMs(b);
-    if (orden === 'publicado') return String(b.publicado).localeCompare(String(a.publicado));
-    return b.puntaje - a.puntaje;
+  return estado.bandeja.filter((p) => !ocultar || (cierreMs(p) > ahora && !p.avance));
+};
+
+function pintarOpcionesBandeja() {
+  const base = visiblesBase();
+  opcionesConConteo($('#fb-depto'), base.length, base.map((p) => p.departamento || 'Sin departamento'), 'Todos');
+  const depto = $('#fb-depto').value;
+  const enDepto = depto ? base.filter((p) => (p.departamento || 'Sin departamento') === depto) : base;
+  opcionesConConteo($('#fb-ciudad'), enDepto.length, enDepto.map((p) => p.ciudad || 'Sin ciudad'), 'Todas');
+  opcionesConConteo($('#fb-modalidad'), base.length, base.map((p) => p.modalidad || 'Sin modalidad'), 'Todas');
+  opcionesConConteo($('#fb-perfil'), base.length, base.flatMap((p) => (p.perfiles || []).map((x) => x.nombre)), 'Todos');
+}
+
+function filtrarBandeja() {
+  const ahora = Date.now();
+  const texto = plegarTxt($('#fb-texto').value.trim());
+  const depto = $('#fb-depto').value;
+  const ciudad = $('#fb-ciudad').value;
+  const modalidad = $('#fb-modalidad').value;
+  const perfil = $('#fb-perfil').value;
+  const cierre = $('#fb-cierre').value;
+  const dias = Number($('#fb-publicado').value) || 0;
+  const puntaje = Number($('#fb-puntaje').value) || 0;
+  const vMin = Number($('#fb-valor-min').value) || 0;
+  const vMax = Number($('#fb-valor-max').value) || 0;
+  const sinValor = $('#fb-sin-valor').checked;
+  const horasCierre = { '48h': 48, '7d': 168, '15d': 360 }[cierre];
+
+  return visiblesBase().filter((p) => {
+    if (texto && !plegarTxt(`${p.nombre} ${p.entidad} ${p.descripcion} ${p.referencia}`).includes(texto)) return false;
+    if (depto && (p.departamento || 'Sin departamento') !== depto) return false;
+    if (ciudad && (p.ciudad || 'Sin ciudad') !== ciudad) return false;
+    if (modalidad && (p.modalidad || 'Sin modalidad') !== modalidad) return false;
+    if (perfil && !(p.perfiles || []).some((x) => x.nombre === perfil)) return false;
+    if ((p.puntaje || 0) < puntaje) return false;
+    if (vMin || vMax) {
+      if (!p.precioBase) { if (!sinValor) return false; } else if ((vMin && p.precioBase < vMin) || (vMax && p.precioBase > vMax)) return false;
+    }
+    const c = cierreMs(p);
+    if (cierre === 'con' && c === Infinity) return false;
+    if (cierre === 'sin' && c !== Infinity) return false;
+    if (horasCierre && !(c > ahora && c - ahora <= horasCierre * 3.6e6)) return false;
+    if (dias && (fechaUtc(p.publicado)?.getTime() || 0) < ahora - dias * 86_400_000) return false;
+    return true;
   });
+}
+
+function ordenarBandeja(lista) {
+  const orden = $('#orden-bandeja').value;
+  const ahora = Date.now();
+  const pub = (p) => String(p.publicado || '');
+  // Para ordenar por cierre: primero los que no han cerrado, luego los cerrados y al final los sin fecha.
+  const grupoCierre = (p) => { const c = cierreMs(p); return c === Infinity ? 2 : c < ahora ? 1 : 0; };
+  const cmp = {
+    puntaje: (a, b) => (b.puntaje || 0) - (a.puntaje || 0),
+    cierre: (a, b) => grupoCierre(a) - grupoCierre(b) || cierreMs(a) - cierreMs(b),
+    'cierre-desc': (a, b) => grupoCierre(a) - grupoCierre(b) || cierreMs(b) - cierreMs(a),
+    publicado: (a, b) => pub(b).localeCompare(pub(a)),
+    'publicado-asc': (a, b) => pub(a).localeCompare(pub(b)),
+    'valor-desc': (a, b) => (b.precioBase || 0) - (a.precioBase || 0),
+    'valor-asc': (a, b) => (a.precioBase || Infinity) - (b.precioBase || Infinity),
+    entidad: (a, b) => String(a.entidad).localeCompare(String(b.entidad), 'es'),
+    ubicacion: (a, b) => String(a.departamento).localeCompare(String(b.departamento), 'es') || String(a.ciudad).localeCompare(String(b.ciudad), 'es'),
+  }[orden] || ((a, b) => (b.puntaje || 0) - (a.puntaje || 0));
+  // Desempate: mayor puntaje y luego más reciente
+  return lista.sort((a, b) => cmp(a, b) || (b.puntaje || 0) - (a.puntaje || 0) || pub(b).localeCompare(pub(a)));
+}
+
+function pintarBandeja() {
+  pintarOpcionesBandeja();
+  const lista = ordenarBandeja(filtrarBandeja());
+  estado.bandejaVisible = lista;
+  const total = estado.bandeja.length;
+  const valor = lista.reduce((s, p) => s + (p.precioBase || 0), 0);
+  $('#fb-resumen').innerHTML = total
+    ? `Mostrando <b>${lista.length}</b> de ${total}${valor ? ` · ${esc(pesos(valor))} en total` : ''}`
+    : '';
+  $('#fb-descartar').disabled = !lista.length;
+  guardarFiltros();
   $('#lista-bandeja').innerHTML = lista.length
     ? lista.map((p) => tarjeta(p, { modo: 'bandeja' })).join('')
-    : '<div class="vacio">No hay oportunidades nuevas sin revisar.<br>Use <b>Revisar SECOP ahora</b> o espere la alerta diaria.</div>';
+    : total
+      ? '<div class="vacio">Ninguna oportunidad cumple estos filtros.<br><button class="btn peq" type="button" data-limpiar>Limpiar filtros</button></div>'
+      : '<div class="vacio">No hay oportunidades nuevas sin revisar.<br>Use <b>Revisar SECOP ahora</b> o espere la alerta diaria.</div>';
 }
+
+function limpiarFiltrosBandeja() {
+  for (const id of CAMPOS_FILTRO) {
+    const el = $(`#${id}`);
+    if (id === 'orden-bandeja') continue;
+    if (el.type === 'checkbox') el.checked = id === 'ocultar-cerrados';
+    else el.value = '';
+  }
+  pintarBandeja();
+}
+
+restaurarFiltros();
+let esperaTexto;
+$('#filtros-bandeja').addEventListener('input', (e) => {
+  if (e.target.type === 'search' || e.target.type === 'number') {
+    clearTimeout(esperaTexto);
+    esperaTexto = setTimeout(pintarBandeja, 200);
+  }
+});
+$('#filtros-bandeja').addEventListener('change', (e) => {
+  if (e.target.id === 'fb-depto') $('#fb-ciudad').value = '';
+  pintarBandeja();
+});
 $('#orden-bandeja').addEventListener('change', pintarBandeja);
-$('#ocultar-cerrados').addEventListener('change', pintarBandeja);
+$('#fb-limpiar').addEventListener('click', limpiarFiltrosBandeja);
+
+$('#fb-descartar').addEventListener('click', async () => {
+  const ids = (estado.bandejaVisible || []).map((p) => p.id);
+  if (!ids.length) return;
+  if (!confirm(`¿Marcar como descartadas las ${ids.length} oportunidades que se están mostrando?\n\nSalen de la Bandeja; se pueden recuperar desde Seguimiento → Descartado.`)) return;
+  const b = $('#fb-descartar');
+  b.disabled = true;
+  try {
+    const r = await api('/api/procesos/lote', { method: 'POST', body: { ids, estadoInterno: 'descartado' } });
+    const hechos = new Set(r.actualizados);
+    estado.bandeja = estado.bandeja.filter((p) => !hechos.has(p.id));
+    pintarBandeja();
+    toast(`${hechos.size} descartadas${r.errores ? ` · ${r.errores} no se pudieron cambiar` : ''}`, Boolean(r.errores));
+    await cargarInfo();
+    pintarKpis();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    b.disabled = false;
+  }
+});
 
 $('#lista-bandeja').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-limpiar]')) { limpiarFiltrosBandeja(); return; }
   const b = e.target.closest('button[data-acc]');
   if (!b) return;
   const id = b.closest('.tarjeta').dataset.id;

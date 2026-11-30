@@ -101,6 +101,23 @@ api.post('/procesos', envolver(async (req) => {
   return seguirProceso(p, req.usuario);
 }));
 
+// Cambio de estado de varios a la vez (p. ej. "Descartar los mostrados" en la Bandeja)
+api.post('/procesos/lote', envolver(async (req) => {
+  const { ids, estadoInterno } = req.body || {};
+  if (!Array.isArray(ids) || !ids.length) throw error400('Faltan los procesos');
+  if (ids.length > 2000) throw error400('Máximo 2000 procesos a la vez');
+  if (!ESTADOS_INTERNOS.includes(estadoInterno)) throw error400('Estado no válido');
+  const validos = ids.filter((id) => typeof id === 'string' && id && !id.includes('/'));
+  const actualizados = [];
+  let errores = 0;
+  for (let i = 0; i < validos.length; i += 20) {
+    const lote = validos.slice(i, i + 20);
+    const r = await Promise.allSettled(lote.map((id) => actualizarSeguimiento(id, { estadoInterno }, req.usuario)));
+    r.forEach((x, k) => (x.status === 'fulfilled' ? actualizados.push(lote[k]) : errores++));
+  }
+  return { actualizados, errores };
+}));
+
 api.patch('/procesos/:id', envolver(async (req) => actualizarSeguimiento(req.params.id, req.body || {}, req.usuario)));
 
 api.post('/alertas/ejecutar', envolver(async (req) => {
