@@ -123,6 +123,8 @@ En los datos abiertos muchos procesos siguen como "Publicado" aunque la entidad 
 
 Con *Solo procesos abiertos* (Buscar) y en la alerta, esos procesos no aparecen. Lo que ya estaba en la Bandeja o en seguimiento se vuelve a verificar en cada revisión: se marca con el motivo y los documentos, se oculta de la Bandeja y no recibe recordatorio de cierre.
 
+**Archivo automático.** En cada revisión, lo que sigue en la Bandeja sin revisar y ya no está disponible pasa al estado **Vencido (archivado)**, con el motivo en el historial: ya adjudicado, en evaluación, cancelado o suspendido, o con la fecha de cierre ya pasada. Si no trae fecha de cierre, se archiva cuando lleva más de 30 días publicado. No se borra: cuenta en las métricas, evita que se vuelva a avisar como nuevo y se puede consultar o recuperar en *Seguimiento → Vencido (archivado)*. Lo que el equipo ya movió a seguimiento no se archiva.
+
 El dataset de archivos es uno por año: en 2027 agregue el nuevo en `SECOP_ARCHIVOS_DATASETS`, separado por coma. Se detecta por el nombre del archivo: si la entidad lo sube con un nombre genérico, no se ve hasta que SECOP cambie el estado.
 
 ## Limitaciones

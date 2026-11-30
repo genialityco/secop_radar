@@ -1,7 +1,7 @@
 // Constantes y utilidades que comparten la API y el frontend.
 
 export const ESTADOS_INTERNOS = [
-  'nuevo', 'interesante', 'cotizando', 'ofertado', 'ganado', 'perdido', 'descartado',
+  'nuevo', 'interesante', 'cotizando', 'ofertado', 'ganado', 'perdido', 'descartado', 'vencido',
 ];
 
 export const ETIQUETA_ESTADO = {
@@ -12,6 +12,8 @@ export const ETIQUETA_ESTADO = {
   ganado: 'Ganado',
   perdido: 'Perdido',
   descartado: 'Descartado',
+  // Lo archiva el sistema: estaba en la Bandeja sin revisar y ya cerró o se adjudicó.
+  vencido: 'Vencido (archivado)',
 };
 
 /** Estados que cuentan como "en seguimiento" (ni nuevos ni descartados). */

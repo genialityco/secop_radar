@@ -3,7 +3,7 @@ import cron from 'node-cron';
 import { diaColombia, fechaColombia } from '@secop/shared';
 import { db, col } from './firebase.js';
 import {
-  getAjustes, guardarAvance, guardarEncontrados, iniciarEjecucion, terminarEjecucion, listarProcesos, registrarEnvios,
+  archivarVencidos, getAjustes, guardarAvance, guardarEncontrados, iniciarEjecucion, terminarEjecucion, listarProcesos, registrarEnvios,
 } from './store.js';
 import { buscarProcesos } from './secop.js';
 import { verificarAvance } from './avance.js';
@@ -18,6 +18,24 @@ let enCurso = null;
 
 const ACTIVOS = ['nuevo', 'interesante', 'cotizando', 'ofertado'];
 const VENTANA_REVISION_MS = 60 * 86_400_000;
+// Sin fecha de cierre (la mayoría en los datos abiertos) se archiva al pasar este tiempo.
+const DIAS_SIN_CIERRE = 30;
+const MOTIVO_AVANCE = {
+  adjudicado: 'ya adjudicado',
+  evaluacion: 'en evaluación (ofertas cerradas)',
+  cancelado: 'cancelado en SECOP',
+  suspendido: 'suspendido en SECOP',
+};
+
+/** Por qué un proceso de la Bandeja ya no está disponible, o null si sigue vigente. */
+export function motivoVencido(p, avance, ahora) {
+  if (avance) return MOTIVO_AVANCE[avance.estado] || 'ya no está disponible';
+  const cierre = fechaColombia(p.cierre)?.getTime();
+  if (cierre) return cierre < ahora ? 'ya cerró la recepción de ofertas' : null;
+  const publicado = p.publicado ? new Date(`${p.publicado}Z`).getTime() : null;
+  if (publicado && publicado < ahora - DIAS_SIN_CIERRE * 86_400_000) return `publicado hace más de ${DIAS_SIN_CIERRE} días, sin fecha de cierre`;
+  return null;
+}
 
 /**
  * Lo que ya está en la Bandeja o en seguimiento puede haberse adjudicado después de
@@ -38,7 +56,15 @@ export async function revisarGuardados() {
     return !antes || antes.estado !== a.estado;
   }));
   await guardarAvance(cambiados);
-  return { revisados: pendientes.length, marcados: cambiados.size, errores };
+
+  // Lo que sigue en la Bandeja y ya no está disponible pasa a "vencido" (no se borra:
+  // cuenta en las métricas y evita que vuelva a avisarse como nuevo).
+  const ahora = Date.now();
+  const vencidos = nuevos
+    .map((p) => ({ id: p.id, motivo: motivoVencido(p, avance.get(p.id) || p.avance, ahora) }))
+    .filter((x) => x.motivo);
+  const archivados = await archivarVencidos(vencidos);
+  return { revisados: pendientes.length, marcados: cambiados.size, archivados, errores };
 }
 
 export async function ejecutarAlerta({ origen = 'manual', enviar = true, usuario = null } = {}) {
@@ -49,7 +75,7 @@ export async function ejecutarAlerta({ origen = 'manual', enviar = true, usuario
     const idEjec = await iniciarEjecucion(origen, usuario);
     try {
       // Primero lo guardado (así los recordatorios de cierre ya saben si se adjudicó)
-      const guardados = await revisarGuardados().catch((e) => ({ revisados: 0, marcados: 0, errores: [e.message] }));
+      const guardados = await revisarGuardados().catch((e) => ({ revisados: 0, marcados: 0, archivados: 0, errores: [e.message] }));
 
       const { resultados, truncado, descartadosPorAvance, avisoAvance } = await buscarProcesos(ajustes, {
         dias: alerta.diasAtras,
@@ -98,6 +124,7 @@ export async function ejecutarAlerta({ origen = 'manual', enviar = true, usuario
         // Ya adjudicados / en evaluación: los que no se avisaron y los guardados que se marcaron
         descartadosPorAvance: descartadosPorAvance || 0,
         guardadosMarcados: guardados.marcados,
+        archivados: guardados.archivados,
         mensajes,
         numeros,
         canal: alerta.canal,

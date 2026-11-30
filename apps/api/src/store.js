@@ -13,7 +13,7 @@ import { DEFAULTS } from './defaults.js';
 
 const LOTE = 400; // Firestore admite hasta 500 escrituras por lote
 
-const CAMPOS_INTERNOS = ['primeraVez', 'alertadoEn', 'estadoInterno', 'responsable', 'notas', 'actualizado', 'historial', 'seguidoPor'];
+const CAMPOS_INTERNOS = ['primeraVez', 'alertadoEn', 'estadoInterno', 'responsable', 'notas', 'actualizado', 'historial', 'seguidoPor', 'archivado'];
 
 /** Convierte Timestamps a texto ISO para enviar al navegador. */
 function aJson(valor) {
@@ -188,6 +188,30 @@ export async function guardarAvance(avance) {
     }
     await lote.commit();
   }
+}
+
+/**
+ * Archiva como "vencido" lo que seguía en la Bandeja sin revisar y ya cerró o se adjudicó.
+ * Solo si sigue en "nuevo" (si alguien lo movió mientras tanto, no se toca).
+ */
+export async function archivarVencidos(lista) {
+  let archivados = 0;
+  for (let i = 0; i < lista.length; i += 20) {
+    const r = await Promise.allSettled(lista.slice(i, i + 20).map(({ id, motivo }) => db.runTransaction(async (tx) => {
+      const ref = col.procesos.doc(id);
+      const snap = await tx.get(ref);
+      if (!snap.exists || snap.get('estadoInterno') !== 'nuevo') return false;
+      tx.update(ref, {
+        estadoInterno: 'vencido',
+        archivado: { fecha: new Date(), motivo },
+        historial: FieldValue.arrayUnion({ fecha: new Date(), de: 'nuevo', a: 'vencido', por: 'sistema', motivo }),
+        actualizado: FieldValue.serverTimestamp(),
+      });
+      return true;
+    })));
+    archivados += r.filter((x) => x.status === 'fulfilled' && x.value).length;
+  }
+  return archivados;
 }
 
 export async function conteoPorEstado() {

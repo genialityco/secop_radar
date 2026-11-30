@@ -368,7 +368,7 @@ $('#btn-ejecutar').addEventListener('click', async () => {
   b.textContent = 'Revisando SECOP…';
   try {
     const r = await api('/api/alertas/ejecutar', { method: 'POST', body: { enviar: true } });
-    toast(`${r.nuevos} oportunidades nuevas de ${r.encontrados} relevantes${r.descartadosPorAvance ? ` · ${r.descartadosPorAvance} omitidas por ya estar adjudicadas o en evaluación` : ''}${r.guardadosMarcados ? ` · ${r.guardadosMarcados} guardadas marcadas como adjudicadas` : ''}${r.enviado ? ` · enviado por ${r.enviado}` : ''}${r.error ? ` · ${r.error}` : ''}`, Boolean(r.error));
+    toast(`${r.nuevos} oportunidades nuevas de ${r.encontrados} relevantes${r.descartadosPorAvance ? ` · ${r.descartadosPorAvance} omitidas por ya estar adjudicadas o en evaluación` : ''}${r.archivados ? ` · ${r.archivados} de la Bandeja archivadas como vencidas` : ''}${r.enviado ? ` · enviado por ${r.enviado}` : ''}${r.error ? ` · ${r.error}` : ''}`, Boolean(r.error));
     await cargarInfo();
     activarTab('bandeja');
   } catch (e) {
@@ -453,7 +453,7 @@ function pintarFiltroSeg() {
 function ultimoCambio(p) {
   const h = p.historial || [];
   if (!h.length) return '';
-  const linea = (c) => `${fmtFecha(new Date(c.fecha))}: ${c.de ? `${ETIQUETA_ESTADO[c.de] || c.de} → ` : ''}${ETIQUETA_ESTADO[c.a] || c.a} (${c.por})`;
+  const linea = (c) => `${fmtFecha(new Date(c.fecha))}: ${c.de ? `${ETIQUETA_ESTADO[c.de] || c.de} → ` : ''}${ETIQUETA_ESTADO[c.a] || c.a} (${c.por}${c.motivo ? `: ${c.motivo}` : ""})`;
   const u = h[h.length - 1];
   return `<div class="historial" title="${esc(h.map(linea).join('\n'))}">${esc(linea(u))}${h.length > 1 ? ` · ${h.length} cambios` : ''}</div>`;
 }
