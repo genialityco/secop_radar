@@ -68,7 +68,7 @@ Nunca active `WHATSAPP_WEB_ENABLED=true` en local mientras producción está cor
 
 ### API en DigitalOcean App Platform
 
-1. Suba el repo a GitHub y en `.do/app.yaml` cambie `repo: CAMBIAR/radar-secop` por el repositorio real.
+1. Suba el repo a GitHub y en `.do/app.yaml` confirme que `repo:` apunte al repositorio real (`genialityco/secop_radar`).
 2. En App Platform: *Create App* → el repositorio → *Settings → App Spec* → pegue `.do/app.yaml`.
 3. Cargue los secretos:
    - `FIREBASE_SERVICE_ACCOUNT`: el JSON de la llave en base64. En PowerShell:
