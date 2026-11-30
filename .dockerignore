@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/*firebase-adminsdk*.json
+**/service-account*.json
+# Del frontend solo hace falta su package.json (para que el lockfile cuadre)
+apps/web/*
+!apps/web/package.json
+.git
+.do
+.netlify
+*.md

@@ -1,0 +1,21 @@
+{
+  "name": "@secop/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node src/main.js",
+    "dev": "node --watch src/main.js",
+    "alerta": "node src/cli-alerta.js"
+  },
+  "dependencies": {
+    "@secop/shared": "1.0.0",
+    "baileys": "^7.0.0-rc14",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "firebase-admin": "^13.0.0",
+    "node-cron": "^4.2.1",
+    "qrcode": "^1.5.4"
+  }
+}

@@ -1,0 +1,79 @@
+# DigitalOcean App Platform: API (apps/api). El frontend va en Netlify.
+# Crear: panel → Create App → GitHub (este repo, rama main) y luego
+# Settings → App Spec → pegar este archivo. O con doctl: doctl apps create --spec .do/app.yaml
+# Los valores SECRET se cargan en el panel (aquí quedan vacíos).
+name: radar-secop
+region: atl
+alerts:
+  - rule: DEPLOYMENT_FAILED
+  - rule: DOMAIN_FAILED
+ingress:
+  rules:
+    - component:
+        name: radar-secop-api
+      match:
+        authority:
+          exact: ""
+        path:
+          prefix: /
+services:
+  - name: radar-secop-api
+    github:
+      repo: CAMBIAR/radar-secop
+      branch: main
+      deploy_on_push: true
+    source_dir: /
+    dockerfile_path: apps/api/Dockerfile
+    http_port: 8080
+    # Una sola instancia: la alerta programada vive en este proceso
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    health_check:
+      http_path: /health
+      initial_delay_seconds: 20
+    envs:
+      # JSON de la cuenta de servicio de Firebase (proyecto gen-on-f897a), en base64
+      - key: FIREBASE_SERVICE_ACCOUNT
+        scope: RUN_TIME
+        type: SECRET
+      # URL del sitio de Netlify (varias separadas por coma)
+      - key: WEB_ORIGINS
+        scope: RUN_TIME
+        value: https://CAMBIAR.netlify.app
+      - key: WEB_URL
+        scope: RUN_TIME
+        value: https://CAMBIAR.netlify.app
+      # Correos con acceso además de los roles superadmin/staff de Gen-ON
+      - key: ALLOWED_EMAILS
+        scope: RUN_TIME
+        value: ""
+      - key: SOCRATA_APP_TOKEN
+        scope: RUN_TIME
+        type: SECRET
+      # WhatsApp, canal "API oficial" (Cloud API de Meta)
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        scope: RUN_TIME
+        type: SECRET
+      - key: WHATSAPP_ACCESS_TOKEN
+        scope: RUN_TIME
+        type: SECRET
+      - key: WHATSAPP_API_VERSION
+        scope: RUN_TIME
+        value: v22.0
+      - key: WHATSAPP_TEMPLATE_NAME
+        scope: RUN_TIME
+        value: radar_secop_nueva_info
+      - key: WHATSAPP_TEMPLATE_LANGUAGE
+        scope: RUN_TIME
+        value: es
+      # WhatsApp, canal "WhatsApp Web" (Baileys): solo esta instancia abre la sesión
+      - key: WHATSAPP_WEB_ENABLED
+        scope: RUN_TIME
+        value: "true"
+      # Solo producción ejecuta la alerta programada
+      - key: ALERTA_PROGRAMADA
+        scope: RUN_TIME
+        value: "true"
+      - key: TZ_ALERTA
+        scope: RUN_TIME
+        value: America/Bogota

@@ -1,0 +1,15 @@
+# Frontend (apps/web). Netlify instala las dependencias del monorepo antes del build.
+# Variables VITE_* en Site configuration → Environment variables.
+[build]
+  base = "/"
+  command = "npm run build -w @secop/web"
+  publish = "apps/web/dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# SPA: todas las rutas al index
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

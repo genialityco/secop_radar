@@ -1,0 +1,33 @@
+# Dependencias y builds
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Variables y credenciales: nunca al repositorio
+.env
+.env.*
+!.env.example
+*firebase-adminsdk*.json
+service-account*.json
+*.pem
+*.key
+
+# Sesiones locales de WhatsApp (Baileys), por si se guardan en disco
+auth_info*/
+baileys_auth*/
+
+# Herramientas y sistema
+.netlify/
+.firebase/
+.claude/settings.local.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

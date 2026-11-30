@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Radar SECOP · Geniality</title>
+</head>
+<body>
+  <div id="vista-cargando" class="login"><p class="cargando" style="color:#adb5bd">Cargando Radar SECOP…</p></div>
+
+  <!-- LOGIN (mismos usuarios de Gen-ON) -->
+  <section id="vista-login" class="login" hidden>
+    <form id="form-login" class="panel login-caja">
+      <div class="marca"><span class="logo">G</span><div><h1>Radar SECOP</h1><small>Geniality</small></div></div>
+      <div class="campo"><label for="login-email">Correo</label><input id="login-email" type="email" autocomplete="username" required></div>
+      <div class="campo"><label for="login-clave">Contraseña</label><input id="login-clave" type="password" autocomplete="current-password" required></div>
+      <button class="btn primario" type="submit">Entrar</button>
+      <button id="btn-olvide" class="enlace" type="button">Olvidé mi contraseña</button>
+      <p id="login-error" class="ayuda" role="alert"></p>
+    </form>
+  </section>
+
+  <div id="vista-app" hidden>
+  <header class="top">
+    <div class="marca">
+      <span class="logo">G</span>
+      <div>
+        <h1>Radar SECOP</h1>
+        <small>Oportunidades de contratación pública para Geniality</small>
+      </div>
+    </div>
+    <div class="top-der">
+      <span id="frescura" class="pastilla" title="Fecha del proceso más reciente en los datos abiertos de SECOP II">Datos: …</span>
+      <button id="btn-ejecutar" class="btn primario">Revisar SECOP ahora</button>
+      <span id="usuario" class="usuario"></span>
+      <button id="btn-salir" class="btn oscuro">Salir</button>
+    </div>
+  </header>
+
+  <nav class="pestanas" role="tablist">
+    <button data-tab="bandeja" class="activa">Bandeja <span id="cnt-nuevo" class="contador"></span></button>
+    <button data-tab="buscar">Buscar</button>
+    <button data-tab="seguimiento">Seguimiento <span id="cnt-seg" class="contador"></span></button>
+    <button data-tab="metricas">Métricas</button>
+    <button data-tab="panorama">Panorama</button>
+    <button data-tab="config">Configuración</button>
+  </nav>
+
+  <main>
+    <!-- BANDEJA -->
+    <section id="tab-bandeja" class="tab activa">
+      <div id="kpis" class="kpis"></div>
+      <div class="barra">
+        <h2>Nuevas oportunidades</h2>
+        <div class="barra-der">
+          <label class="check"><input id="ocultar-cerrados" type="checkbox" checked> Ocultar los que ya cerraron</label>
+          <label>Ordenar
+            <select id="orden-bandeja">
+              <option value="puntaje">Mayor puntaje</option>
+              <option value="cierre">Cierre más próximo</option>
+              <option value="publicado">Más recientes</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <p class="ayuda">Lo que encontró la alerta diaria y nadie ha revisado todavía. Márquelo como <b>interesante</b> o <b>descártelo</b> para que salga de aquí.</p>
+      <div id="lista-bandeja" class="lista"></div>
+    </section>
+
+    <!-- BUSCAR -->
+    <section id="tab-buscar" class="tab">
+      <form id="form-buscar" class="panel filtros">
+        <div class="campo ancho">
+          <label for="b-texto">Búsqueda libre <small>(opcional, separe con comas; si la deja vacía usa los perfiles)</small></label>
+          <input id="b-texto" placeholder="ej.: tótem, realidad virtual, congreso">
+        </div>
+        <div class="campo">
+          <label for="b-dias">Publicados en los últimos</label>
+          <select id="b-dias">
+            <option value="3">3 días</option>
+            <option value="7" selected>7 días</option>
+            <option value="15">15 días</option>
+            <option value="30">30 días</option>
+            <option value="60">60 días</option>
+          </select>
+        </div>
+        <div class="campo">
+          <label for="b-valor-min">Valor mínimo (COP)</label>
+          <input id="b-valor-min" type="number" min="0" step="1000000" placeholder="0">
+        </div>
+        <div class="campo">
+          <label for="b-valor-max">Valor máximo (COP)</label>
+          <input id="b-valor-max" type="number" min="0" step="1000000" placeholder="sin límite">
+        </div>
+        <div class="campo">
+          <label for="b-depto">Departamento</label>
+          <select id="b-depto"><option value="">Todo el país</option></select>
+        </div>
+        <div class="campo">
+          <label for="b-modalidad">Modalidad</label>
+          <select id="b-modalidad"><option value="">Las de la configuración</option></select>
+        </div>
+        <div class="campo ancho">
+          <span class="etiqueta">Perfiles</span>
+          <div id="b-perfiles" class="chips-check"></div>
+        </div>
+        <div class="campo ancho fila">
+          <label class="check"><input id="b-abiertos" type="checkbox" checked> Solo procesos abiertos</label>
+          <label class="check"><input id="b-excluidos" type="checkbox"> Mostrar también los excluidos</label>
+          <span class="espacio"></span>
+          <button class="btn primario" type="submit">Buscar en SECOP</button>
+        </div>
+      </form>
+      <div id="estado-buscar" class="ayuda"></div>
+      <div id="lista-buscar" class="lista"></div>
+    </section>
+
+    <!-- SEGUIMIENTO -->
+    <section id="tab-seguimiento" class="tab">
+      <div class="barra">
+        <h2>Seguimiento</h2>
+        <div class="barra-der">
+          <label>Estado <select id="filtro-seg"></select></label>
+        </div>
+      </div>
+      <div class="tabla-envoltura">
+        <table class="tabla" id="tabla-seg">
+          <thead>
+            <tr><th>Proceso</th><th>Modalidad / valor</th><th>Cierre</th><th>Estado</th><th>Responsable</th><th>Notas</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- MÉTRICAS -->
+    <section id="tab-metricas" class="tab">
+      <div class="barra">
+        <h2>Métricas del radar</h2>
+        <div class="barra-der">
+          <label>Periodo
+            <select id="m-dias">
+              <option value="30" selected>Últimos 30 días</option>
+              <option value="90">Últimos 90 días</option>
+              <option value="180">Últimos 6 meses</option>
+              <option value="365">Último año</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="metricas-res"></div>
+    </section>
+
+    <!-- PANORAMA -->
+    <section id="tab-panorama" class="tab">
+      <form id="form-panorama" class="panel filtros">
+        <div class="campo ancho">
+          <label for="p-palabras">Palabras en el nombre del proceso (separadas por comas)</label>
+          <input id="p-palabras" value="bienestar, fin de año, cierre de gestión, navideño, evento">
+        </div>
+        <div class="campo"><label for="p-desde">Desde</label><input id="p-desde" type="date"></div>
+        <div class="campo"><label for="p-hasta">Hasta</label><input id="p-hasta" type="date"></div>
+        <div class="campo fila">
+          <label class="check"><input id="p-abiertos" type="checkbox"> Solo abiertos</label>
+        </div>
+        <div class="campo fila"><button class="btn primario" type="submit">Calcular</button></div>
+      </form>
+      <div id="panorama-res"></div>
+    </section>
+
+    <!-- CONFIGURACIÓN -->
+    <section id="tab-config" class="tab">
+      <form id="form-config">
+        <div class="panel">
+          <h2>Alerta diaria</h2>
+          <div class="filtros">
+            <div class="campo fila"><label class="check"><input id="c-activa" type="checkbox"> Alerta activada</label></div>
+            <div class="campo"><label for="c-hora">Hora (Colombia)</label><input id="c-hora" type="time"></div>
+            <div class="campo ancho">
+              <span class="etiqueta">Días</span>
+              <div id="c-dias" class="chips-check"></div>
+            </div>
+            <div class="campo"><label for="c-dias-atras">Revisar publicaciones de los últimos (días)</label><input id="c-dias-atras" type="number" min="1" max="30"></div>
+            <div class="campo"><label for="c-puntaje">Puntaje mínimo para avisar</label><input id="c-puntaje" type="number" min="1" max="50"></div>
+            <div class="campo"><label for="c-valor">Valor mínimo (COP, 0 = todos)</label><input id="c-valor" type="number" min="0" step="1000000"></div>
+            <div class="campo fila ancho"><label class="check"><input id="c-cierres" type="checkbox"> Recordar procesos en seguimiento que cierran en menos de 48 horas</label></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>WhatsApp</h2>
+          <div id="aviso-wa" class="aviso oculto"></div>
+          <div class="filtros">
+            <div class="campo ancho">
+              <span class="etiqueta">Canal de envío</span>
+              <div class="chips-check">
+                <label><input type="radio" name="c-canal" value="meta"> API oficial de Meta (plantilla aprobada)</label>
+                <label><input type="radio" name="c-canal" value="web"> WhatsApp Web (número vinculado, permite grupos)</label>
+              </div>
+            </div>
+            <div class="campo ancho"><label for="c-telefonos">Números que reciben la alerta (separados por comas)</label><input id="c-telefonos" placeholder="573001234567, 3109876543"></div>
+
+            <!-- Canal API oficial -->
+            <div class="campo" data-canal="meta"><label for="c-plantilla">Plantilla aprobada en Meta (nombre)</label><input id="c-plantilla" placeholder="radar_secop_nueva_info"></div>
+            <div class="campo" data-canal="meta"><label for="c-idioma">Idioma de la plantilla</label><input id="c-idioma" placeholder="es"></div>
+            <div class="campo" data-canal="meta"><label for="c-max">Máximo de mensajes por número en cada alerta</label><input id="c-max" type="number" min="1" max="50"></div>
+            <div class="campo ancho" data-canal="meta"><p class="ayuda" style="margin:0">La plantilla debe tener un solo parámetro en el cuerpo, por ejemplo: <i>Hola, apareció esta nueva información en el Radar SECOP: {{1}}</i>. Cada oportunidad se envía como un mensaje con <i>{{1}}</i> = nombre · entidad · modalidad · valor · cierre · enlace. Cada mensaje tiene costo en Meta.</p></div>
+
+            <!-- Canal WhatsApp Web -->
+            <div class="campo" data-canal="web"><label for="c-max-web">Oportunidades en cada resumen</label><input id="c-max-web" type="number" min="1" max="40"></div>
+            <div class="campo ancho" data-canal="web">
+              <div class="wa-web">
+                <div>
+                  <span class="etiqueta">Número vinculado</span>
+                  <div id="wa-estado" class="wa-estado">…</div>
+                  <div id="wa-error" class="ayuda" style="margin:.25rem 0 0"></div>
+                  <div class="wa-acciones">
+                    <button type="button" id="wa-qr" class="btn peq">Vincular con QR</button>
+                    <input id="wa-tel" placeholder="Número a vincular, ej. 3001234567" aria-label="Número a vincular con código">
+                    <button type="button" id="wa-codigo" class="btn peq">Vincular con código</button>
+                    <button type="button" id="wa-desconectar" class="btn peq peligro">Desvincular</button>
+                  </div>
+                  <p class="ayuda" style="margin:.5rem 0 0">En el teléfono: WhatsApp → Dispositivos vinculados → Vincular un dispositivo. Use un número dedicado: WhatsApp Web es una conexión no oficial y WhatsApp puede bloquear números que envíen como robot.</p>
+                </div>
+                <div id="wa-vinculo" class="wa-vinculo"></div>
+              </div>
+            </div>
+            <div class="campo ancho" data-canal="web">
+              <div class="barra" style="margin:0">
+                <span class="etiqueta">Grupos que reciben la alerta</span>
+                <button type="button" id="wa-grupos-cargar" class="btn peq">Cargar grupos del número</button>
+              </div>
+              <div id="c-grupos" class="chips-check"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="barra">
+            <h2>Perfiles de búsqueda</h2>
+            <button type="button" id="btn-add-perfil" class="btn">+ Agregar perfil</button>
+          </div>
+          <p class="ayuda">Cada palabra encontrada suma el <b>peso</b> del perfil (el doble si está en el nombre del proceso). Escriba las palabras con tildes: así coinciden con y sin tilde. Los plurales se reconocen solos.</p>
+          <div id="perfiles"></div>
+        </div>
+
+        <div class="panel">
+          <h2>Exclusiones</h2>
+          <p class="ayuda">Si el nombre del proceso contiene alguna de estas expresiones, no se muestra.</p>
+          <textarea id="c-exclusiones" rows="4"></textarea>
+        </div>
+
+        <div class="panel">
+          <h2>Modalidades a consultar</h2>
+          <div id="c-modalidades" class="chips-check"></div>
+          <h2 class="mt">Departamentos <small>(ninguno marcado = todo el país)</small></h2>
+          <div id="c-deptos" class="chips-check"></div>
+        </div>
+
+        <div class="acciones">
+          <button type="button" id="btn-restaurar" class="btn">Restaurar valores iniciales</button>
+          <button type="button" id="btn-probar" class="btn">Enviar mensaje de prueba</button>
+          <button type="submit" class="btn primario">Guardar configuración</button>
+        </div>
+      </form>
+
+      <div class="panel">
+        <h2>Últimas ejecuciones</h2>
+        <div class="tabla-envoltura">
+          <table class="tabla" id="tabla-ejec">
+            <thead><tr><th>Inicio</th><th>Origen</th><th>Relevantes</th><th>Nuevos</th><th>Enviado por</th><th>Avisos</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+  </div>
+
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+  <script src="/src/main.js" type="module"></script>
+</body>
+</html>

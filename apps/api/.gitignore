@@ -1,0 +1,5 @@
+# Solo el .env.example va al repositorio
+.env
+.env.*
+!.env.example
+node_modules/

@@ -1,0 +1,19 @@
+{
+  "name": "radar-secop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Radar SECOP de Geniality: oportunidades de SECOP II con puntaje, seguimiento, métricas y alertas por WhatsApp",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w @secop/api",
+    "dev:web": "npm run dev -w @secop/web",
+    "build": "npm run build -w @secop/web",
+    "alerta": "npm run alerta -w @secop/api --"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

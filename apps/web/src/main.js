@@ -1,0 +1,763 @@
+// Radar SECOP · interfaz
+import './styles.css';
+import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import {
+  DEPARTAMENTOS, ETIQUETA_ESTADO, fechaColombia, fechaCorta, fechaUtc, pesos,
+} from '@secop/shared';
+import { auth } from './firebase.js';
+import { api } from './api.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+const DIAS_SEMANA = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const TABS = ['bandeja', 'buscar', 'seguimiento', 'metricas', 'panorama', 'config'];
+
+const estado = { ajustes: null, info: null, busqueda: [], bandeja: [], seguimiento: [] };
+
+// ---------- utilidades ----------
+const esc = (s = '') => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+let toastTimer;
+function toast(msg, error = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = `toast${error ? ' error' : ''}`;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, error ? 7000 : 3500);
+}
+
+const fechaCol = fechaColombia;
+const fmtFecha = (d, conHora = true) => fechaCorta(d, { conHora });
+
+function cierreHtml(iso) {
+  const d = fechaCol(iso);
+  if (!d) return '<span title="El dataset abierto no trae la fecha de cierre de este proceso: confírmela en SECOP">Cierre: ver en SECOP</span>';
+  const horas = (d - Date.now()) / 3.6e6;
+  let cls = '';
+  let extra = '';
+  if (horas < 0) { cls = 'cierre-pasado'; extra = ' (ya cerró)'; } else if (horas < 24) { cls = 'cierre-urg'; extra = ` (en ${Math.max(1, Math.round(horas))} h)`; } else if (horas < 72) { cls = 'cierre-pronto'; extra = ` (en ${Math.round(horas / 24)} días)`; }
+  return `<span class="${cls}">Cierre: ${esc(fmtFecha(d))}${extra}</span>`;
+}
+
+const cierreMs = (p) => fechaCol(p.cierre)?.getTime() ?? Infinity;
+
+// ---------- tarjetas ----------
+function tarjeta(p, { modo }) {
+  const acciones = modo === 'buscar'
+    ? `<button class="btn peq primario" data-acc="seguir">Seguir</button>`
+    : `<button class="btn peq primario" data-acc="interesante">Interesante</button>
+       <button class="btn peq" data-acc="cotizando">Cotizando</button>
+       <button class="btn peq peligro" data-acc="descartado">Descartar</button>`;
+  return `
+  <article class="tarjeta${p.excluidoPor ? ' excluida' : ''}" data-id="${esc(p.id)}">
+    <div>
+      <h3>${esc(p.nombre)}</h3>
+      <div class="meta">${esc(p.entidad)}${p.departamento ? ` · ${esc(p.departamento)}` : ''}${p.ciudad && p.ciudad !== p.departamento ? `, ${esc(p.ciudad)}` : ''}</div>
+      ${p.descripcion && p.descripcion !== p.nombre ? `<div class="desc">${esc(p.descripcion)}</div>` : ''}
+      <div class="datos">
+        <span>${esc(p.modalidad)}</span>
+        <span><b>${esc(pesos(p.precioBase))}</b></span>
+        ${cierreHtml(p.cierre)}
+        <span>Publicado: ${esc(fmtFecha(fechaUtc(p.publicado), false))}</span>
+        ${p.duracion ? `<span>Duración: ${esc(p.duracion)}</span>` : ''}
+        <span>Fase: ${esc(p.fase || p.estado)}</span>
+      </div>
+      <div class="chips">
+        ${(p.perfiles || []).map((x) => `<span class="chip perfil">${esc(x.nombre)}</span>`).join('')}
+        ${(p.palabras || []).map((x) => `<span class="chip">${esc(x)}</span>`).join('')}
+        ${p.excluidoPor ? `<span class="chip excl">Excluido por "${esc(p.excluidoPor)}"</span>` : ''}
+      </div>
+    </div>
+    <div class="puntaje" title="Afinidad con Geniality según los perfiles"><div class="n">${p.puntaje ?? 0}</div><div class="t">puntaje</div></div>
+    <div class="acc">
+      ${acciones}
+      ${p.url ? `<a class="btn peq" href="${esc(p.url)}" target="_blank" rel="noopener">Abrir en SECOP ↗</a>` : ''}
+      <span class="ayuda" style="margin:0">${esc(p.referencia || p.id)}</span>
+    </div>
+  </article>`;
+}
+
+// ---------- pestañas ----------
+function activarTab(nombre) {
+  $$('.pestanas button').forEach((b) => b.classList.toggle('activa', b.dataset.tab === nombre));
+  $$('.tab').forEach((t) => t.classList.toggle('activa', t.id === `tab-${nombre}`));
+  history.replaceState(null, '', `#${nombre}`);
+  if (nombre === 'bandeja') cargarBandeja();
+  if (nombre === 'seguimiento') cargarSeguimiento();
+  if (nombre === 'config') { pintarConfig(); cargarEjecuciones(); }
+  if (nombre === 'metricas') cargarMetricas();
+  if (nombre === 'panorama' && !$('#panorama-res').innerHTML.trim()) $('#form-panorama').requestSubmit();
+}
+$$('.pestanas button').forEach((b) => b.addEventListener('click', () => activarTab(b.dataset.tab)));
+
+// ---------- estado general ----------
+async function cargarInfo() {
+  estado.info = await api('/api/estado');
+  const c = estado.info.conteo || {};
+  $('#cnt-nuevo').textContent = c.nuevo || '';
+  const enSeg = ['interesante', 'cotizando', 'ofertado'].reduce((s, k) => s + (c[k] || 0), 0);
+  $('#cnt-seg').textContent = enSeg || '';
+}
+
+async function cargarFrescura() {
+  try {
+    const { ultimaPublicacion } = await api('/api/dataset');
+    const d = fechaUtc(ultimaPublicacion);
+    const horas = (Date.now() - d) / 3.6e6;
+    const el = $('#frescura');
+    el.textContent = `Datos abiertos al ${fmtFecha(d)}`;
+    el.classList.toggle('vieja', horas > 36);
+    el.title = `Proceso más reciente en datos.gov.co. Los datos abiertos llegan con retraso (${Math.round(horas)} h ahora): para procesos de hoy, revise también SECOP II directamente.`;
+  } catch {
+    $('#frescura').textContent = 'Datos: sin conexión';
+  }
+}
+
+// ---------- BANDEJA ----------
+async function cargarBandeja() {
+  const cont = $('#lista-bandeja');
+  cont.innerHTML = '<div class="cargando">Cargando…</div>';
+  try {
+    const [nuevos, todos] = await Promise.all([api('/api/procesos?estado=nuevo'), api('/api/procesos')]);
+    estado.bandeja = nuevos;
+    estado.seguimiento = todos;
+    pintarKpis();
+    pintarBandeja();
+  } catch (e) {
+    cont.innerHTML = `<div class="vacio">${esc(e.message)}</div>`;
+  }
+}
+
+function pintarKpis() {
+  const todos = estado.seguimiento;
+  const activos = todos.filter((p) => ['interesante', 'cotizando'].includes(p.estadoInterno));
+  const ahora = Date.now();
+  const cierran = activos.filter((p) => { const ms = cierreMs(p) - ahora; return ms > 0 && ms < 48 * 3.6e6; }).length;
+  const minima = estado.bandeja.filter((p) => p.modalidad === 'Mínima cuantía').length;
+  const ult = estado.info?.ultimaEjecucion;
+  const kpi = (v, l, cls = '') => `<div class="kpi ${cls}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+  $('#kpis').innerHTML = [
+    kpi(estado.bandeja.length, 'Nuevas sin revisar'),
+    kpi(minima, 'De mínima cuantía (sin RUP)'),
+    kpi(activos.length, 'Interesantes / cotizando'),
+    kpi(cierran, 'Cierran en menos de 48 h', cierran ? 'alerta' : ''),
+    kpi(ult ? fmtFecha(new Date(ult.inicio)) : '—', ult ? `Última revisión (${ult.nuevos} nuevas)` : 'Aún no se ha revisado', 'texto'),
+  ].join('');
+}
+
+function pintarBandeja() {
+  const orden = $('#orden-bandeja').value;
+  const ocultarCerrados = $('#ocultar-cerrados').checked;
+  const ahora = Date.now();
+  const lista = estado.bandeja.filter((p) => !ocultarCerrados || cierreMs(p) > ahora).sort((a, b) => {
+    if (orden === 'cierre') return cierreMs(a) - cierreMs(b);
+    if (orden === 'publicado') return String(b.publicado).localeCompare(String(a.publicado));
+    return b.puntaje - a.puntaje;
+  });
+  $('#lista-bandeja').innerHTML = lista.length
+    ? lista.map((p) => tarjeta(p, { modo: 'bandeja' })).join('')
+    : '<div class="vacio">No hay oportunidades nuevas sin revisar.<br>Use <b>Revisar SECOP ahora</b> o espere la alerta diaria.</div>';
+}
+$('#orden-bandeja').addEventListener('change', pintarBandeja);
+$('#ocultar-cerrados').addEventListener('change', pintarBandeja);
+
+$('#lista-bandeja').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-acc]');
+  if (!b) return;
+  const id = b.closest('.tarjeta').dataset.id;
+  b.disabled = true;
+  try {
+    await api(`/api/procesos/${encodeURIComponent(id)}`, { method: 'PATCH', body: { estadoInterno: b.dataset.acc } });
+    estado.bandeja = estado.bandeja.filter((p) => p.id !== id);
+    pintarBandeja();
+    toast(`Marcado como ${ETIQUETA_ESTADO[b.dataset.acc].toLowerCase()}`);
+    await cargarInfo();
+    estado.seguimiento = await api('/api/procesos');
+    pintarKpis();
+  } catch (err) {
+    b.disabled = false;
+    toast(err.message, true);
+  }
+});
+
+// ---------- revisar ahora ----------
+$('#btn-ejecutar').addEventListener('click', async () => {
+  const b = $('#btn-ejecutar');
+  b.disabled = true;
+  b.textContent = 'Revisando SECOP…';
+  try {
+    const r = await api('/api/alertas/ejecutar', { method: 'POST', body: { enviar: true } });
+    toast(`${r.nuevos} oportunidades nuevas de ${r.encontrados} relevantes${r.enviado ? ` · enviado por ${r.enviado}` : ''}${r.error ? ` · ${r.error}` : ''}`, Boolean(r.error));
+    await cargarInfo();
+    activarTab('bandeja');
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    b.disabled = false;
+    b.textContent = 'Revisar SECOP ahora';
+  }
+});
+
+// ---------- BUSCAR ----------
+function pintarFiltrosBusqueda() {
+  const a = estado.ajustes;
+  $('#b-perfiles').innerHTML = a.perfiles.filter((p) => p.activo).map((p) => `
+    <label><input type="checkbox" value="${esc(p.id)}" checked> ${esc(p.nombre)}</label>`).join('');
+  $('#b-depto').innerHTML = '<option value="">Todo el país</option>'
+    + DEPARTAMENTOS.map((d) => `<option>${esc(d)}</option>`).join('');
+  $('#b-modalidad').innerHTML = '<option value="">Las de la configuración</option>'
+    + estado.info.modalidades.map((m) => `<option>${esc(m)}</option>`).join('');
+}
+
+$('#form-buscar').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const boton = e.submitter;
+  const cuerpo = {
+    texto: $('#b-texto').value,
+    dias: Number($('#b-dias').value),
+    valorMin: Number($('#b-valor-min').value) || undefined,
+    valorMax: Number($('#b-valor-max').value) || undefined,
+    departamentos: $('#b-depto').value ? [$('#b-depto').value] : undefined,
+    modalidades: $('#b-modalidad').value ? [$('#b-modalidad').value] : undefined,
+    perfilesIds: $$('#b-perfiles input:checked').map((i) => i.value),
+    soloAbiertos: $('#b-abiertos').checked,
+    incluirExcluidos: $('#b-excluidos').checked,
+  };
+  if (!cuerpo.texto.trim() && !cuerpo.perfilesIds.length) { toast('Elija al menos un perfil o escriba una búsqueda', true); return; }
+  boton.disabled = true;
+  $('#estado-buscar').textContent = 'Consultando datos abiertos de SECOP II… (puede tardar unos segundos)';
+  $('#lista-buscar').innerHTML = '';
+  try {
+    const t0 = performance.now();
+    const r = await api('/api/buscar', { method: 'POST', body: cuerpo });
+    estado.busqueda = r.resultados;
+    $('#estado-buscar').innerHTML = `<b>${r.resultados.length}</b> procesos relevantes (de ${r.consultados} revisados) en ${((performance.now() - t0) / 1000).toFixed(1)} s.`
+      + (r.truncado ? ' <b>Hay más resultados de los que se muestran:</b> reduzca el rango de días o agregue filtros.' : '');
+    $('#lista-buscar').innerHTML = r.resultados.length
+      ? r.resultados.slice(0, 300).map((p) => tarjeta(p, { modo: 'buscar' })).join('')
+      : '<div class="vacio">Sin resultados con esos filtros.</div>';
+  } catch (err) {
+    $('#estado-buscar').textContent = '';
+    toast(err.message, true);
+  } finally {
+    boton.disabled = false;
+  }
+});
+
+$('#lista-buscar').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-acc="seguir"]');
+  if (!b) return;
+  const id = b.closest('.tarjeta').dataset.id;
+  const p = estado.busqueda.find((x) => x.id === id);
+  b.disabled = true;
+  try {
+    await api('/api/procesos', { method: 'POST', body: { ...p, estadoInterno: 'interesante' } });
+    b.textContent = 'En seguimiento ✓';
+    cargarInfo();
+  } catch (err) {
+    b.disabled = false;
+    toast(err.message, true);
+  }
+});
+
+// ---------- SEGUIMIENTO ----------
+function pintarFiltroSeg() {
+  $('#filtro-seg').innerHTML = '<option value="">En seguimiento (todos)</option>'
+    + estado.info.estados.map((s) => `<option value="${s}">${ETIQUETA_ESTADO[s]}</option>`).join('');
+}
+
+/** Último cambio de estado (el historial completo queda en el título al pasar el mouse). */
+function ultimoCambio(p) {
+  const h = p.historial || [];
+  if (!h.length) return '';
+  const linea = (c) => `${fmtFecha(new Date(c.fecha))}: ${c.de ? `${ETIQUETA_ESTADO[c.de] || c.de} → ` : ''}${ETIQUETA_ESTADO[c.a] || c.a} (${c.por})`;
+  const u = h[h.length - 1];
+  return `<div class="historial" title="${esc(h.map(linea).join('\n'))}">${esc(linea(u))}${h.length > 1 ? ` · ${h.length} cambios` : ''}</div>`;
+}
+
+async function cargarSeguimiento() {
+  const tb = $('#tabla-seg tbody');
+  tb.innerHTML = '<tr><td colspan="6" class="cargando">Cargando…</td></tr>';
+  try {
+    const f = $('#filtro-seg').value;
+    let lista = await api(`/api/procesos${f ? `?estado=${f}` : ''}`);
+    if (!f) lista = lista.filter((p) => p.estadoInterno !== 'nuevo');
+    lista.sort((a, b) => cierreMs(a) - cierreMs(b));
+    tb.innerHTML = lista.length ? lista.map((p) => `
+      <tr data-id="${esc(p.id)}">
+        <td><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.nombre.slice(0, 140))}</a>
+          <div class="ayuda" style="margin:.2rem 0 0">${esc(p.entidad)}</div>
+          ${ultimoCambio(p)}</td>
+        <td>${esc(p.modalidad)}<br><b>${esc(pesos(p.precioBase))}</b></td>
+        <td>${cierreHtml(p.cierre)}</td>
+        <td><select data-campo="estadoInterno">${estado.info.estados.map((s) => `<option value="${s}" ${s === p.estadoInterno ? 'selected' : ''}>${ETIQUETA_ESTADO[s]}</option>`).join('')}</select></td>
+        <td><input data-campo="responsable" value="${esc(p.responsable)}" placeholder="¿Quién?"></td>
+        <td><textarea data-campo="notas" rows="2" placeholder="Requisitos, RUP, contacto…">${esc(p.notas)}</textarea></td>
+      </tr>`).join('')
+      : '<tr><td colspan="6"><div class="vacio">Nada en seguimiento todavía. Marque procesos como interesantes desde la Bandeja o Buscar.</div></td></tr>';
+  } catch (e) {
+    tb.innerHTML = `<tr><td colspan="6">${esc(e.message)}</td></tr>`;
+  }
+}
+$('#filtro-seg').addEventListener('change', cargarSeguimiento);
+
+$('#tabla-seg').addEventListener('change', async (e) => {
+  const campo = e.target.dataset.campo;
+  if (!campo) return;
+  const id = e.target.closest('tr').dataset.id;
+  try {
+    await api(`/api/procesos/${encodeURIComponent(id)}`, { method: 'PATCH', body: { [campo]: e.target.value } });
+    toast('Guardado');
+    cargarInfo();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+// ---------- PANORAMA ----------
+const tooltip = $('#tooltip');
+function mostrarTooltip(e, html) {
+  tooltip.innerHTML = html;
+  tooltip.hidden = false;
+  const x = Math.min(e.clientX + 14, window.innerWidth - tooltip.offsetWidth - 8);
+  tooltip.style.left = `${x}px`;
+  tooltip.style.top = `${e.clientY + 14}px`;
+}
+
+function graficoBarras(titulo, filas, etiqueta, total, encabezado) {
+  if (!filas.length) return `<div class="panel"><h2>${esc(titulo)}</h2><p class="ayuda">Sin datos en este periodo.</p></div>`;
+  const max = Math.max(...filas.map((f) => f.n), 1);
+  const pct = (n) => (total ? ((n / total) * 100).toFixed(1) : '0.0');
+  return `
+  <div class="panel">
+    <h2>${esc(titulo)}</h2>
+    <div class="barras" style="margin-top:.75rem">
+      ${filas.map((f) => `
+        <div class="barra-fila" data-tip="${esc(`<b>${esc(f[etiqueta])}</b><br>${f.n.toLocaleString('es-CO')} procesos (${pct(f.n)} %)${f.valor ? `<br>Valor base sumado: ${pesos(f.valor)}` : ''}`)}">
+          <span class="nom">${esc(f[etiqueta])}</span>
+          <span class="pista"><span class="relleno" style="width:${(f.n / max) * 82}%"></span><span class="val">${f.n.toLocaleString('es-CO')}</span></span>
+        </div>`).join('')}
+    </div>
+    <details class="ver-tabla"><summary>Ver como tabla</summary>
+      <table class="tabla" style="margin-top:.5rem">
+        <thead><tr><th>${esc(encabezado)}</th><th class="num">Procesos</th><th class="num">%</th>${filas[0]?.valor !== undefined ? '<th class="num">Valor base</th>' : ''}</tr></thead>
+        <tbody>${filas.map((f) => `<tr><td>${esc(f[etiqueta])}</td><td class="num">${f.n.toLocaleString('es-CO')}</td><td class="num">${pct(f.n)}</td>${f.valor !== undefined ? `<td class="num">${f.valor === null ? '—' : esc(pesos(f.valor))}</td>` : ''}</tr>`).join('')}</tbody>
+      </table>
+    </details>
+  </div>`;
+}
+
+$('#form-panorama').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = $('#panorama-res');
+  res.innerHTML = '<div class="cargando">Consultando…</div>';
+  try {
+    const r = await api('/api/panorama', {
+      method: 'POST',
+      body: {
+        palabras: $('#p-palabras').value.split(','),
+        desde: $('#p-desde').value,
+        hasta: $('#p-hasta').value,
+        soloAbiertos: $('#p-abiertos').checked,
+      },
+    });
+    if (!r.total) { res.innerHTML = '<div class="vacio">No hay procesos con esas palabras en ese rango.</div>'; return; }
+    const de = (m) => r.porModalidad.filter((x) => x.modalidad.startsWith(m)).reduce((s, x) => s + x.n, 0);
+    const kpi = (v, l) => `<div class="kpi"><div class="v">${v.toLocaleString('es-CO')}</div><div class="l">${l}</div></div>`;
+    res.innerHTML = `
+      <div class="kpis">
+        ${kpi(r.total, 'Procesos en total')}
+        ${kpi(de('Mínima cuantía'), 'Mínima cuantía')}
+        ${kpi(de('Contratación régimen especial'), 'Régimen especial')}
+        ${kpi(de('Solicitud de información'), 'Sondeos de precios')}
+      </div>
+      <div class="graficos">
+        ${graficoBarras('Procesos por modalidad', r.porModalidad, 'modalidad', r.total, 'Modalidad')}
+        ${graficoBarras('Departamentos con más procesos', r.porDepartamento, 'departamento', r.total, 'Departamento')}
+      </div>
+      <p class="ayuda">Cuenta los procesos cuyo nombre contiene alguna de las palabras. Fuente: SECOP II, datos abiertos (datos.gov.co).</p>`;
+  } catch (err) {
+    res.innerHTML = '';
+    toast(err.message, true);
+  }
+});
+
+for (const id of ['#panorama-res', '#metricas-res']) {
+  $(id).addEventListener('mousemove', (e) => {
+    const f = e.target.closest('[data-tip]');
+    if (f) mostrarTooltip(e, f.dataset.tip); else tooltip.hidden = true;
+  });
+  $(id).addEventListener('mouseleave', () => { tooltip.hidden = true; });
+}
+
+// ---------- MÉTRICAS ----------
+/** Columnas por día (una sola serie). */
+function graficoDiario(titulo, serie, campo, unidad) {
+  const max = Math.max(...serie.map((f) => f[campo]), 0);
+  const total = serie.reduce((s, f) => s + f[campo], 0);
+  const dia = (d) => new Date(`${d}T12:00:00-05:00`).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'short' });
+  return `
+  <div class="panel">
+    <div class="barra"><h2>${esc(titulo)}</h2><span class="ayuda" style="margin:0">${total.toLocaleString('es-CO')} en el periodo${max ? ` · máx. ${max.toLocaleString('es-CO')} en un día` : ''}</span></div>
+    <div class="columnas">
+      ${serie.map((f) => `
+        <div class="col" data-tip="${esc(`<b>${dia(f.dia)}</b><br>${f[campo].toLocaleString('es-CO')} ${unidad}${f.ejecuciones ? `<br>${f.ejecuciones} revisión(es)${f.errores ? `, ${f.errores} con avisos` : ''}` : '<br>Sin revisiones'}`)}">
+          ${f[campo] ? `<span class="relleno-v" style="height:${(f[campo] / max) * 100}%"></span>` : ''}
+        </div>`).join('')}
+    </div>
+    <div class="eje-x"><span>${esc(dia(serie[0].dia))}</span><span>${esc(dia(serie[serie.length - 1].dia))}</span></div>
+    <details class="ver-tabla"><summary>Ver como tabla</summary>
+      <table class="tabla" style="margin-top:.5rem">
+        <thead><tr><th>Día</th><th class="num">${esc(unidad)}</th><th class="num">Revisiones</th></tr></thead>
+        <tbody>${serie.filter((f) => f.ejecuciones || f[campo]).map((f) => `<tr><td>${esc(dia(f.dia))}</td><td class="num">${f[campo]}</td><td class="num">${f.ejecuciones}</td></tr>`).join('') || '<tr><td colspan="3" class="ayuda">Sin datos.</td></tr>'}</tbody>
+      </table>
+    </details>
+  </div>`;
+}
+
+async function cargarMetricas() {
+  const res = $('#metricas-res');
+  res.innerHTML = '<div class="cargando">Calculando…</div>';
+  try {
+    const m = await api(`/api/metricas?dias=${$('#m-dias').value}`);
+    const t = m.totales;
+    const kpi = (v, l) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+    const embudo = m.embudo.map((f) => ({ estado: ETIQUETA_ESTADO[f.estado] || f.estado, n: f.n, valor: f.valor }));
+    const totalEmbudo = embudo.reduce((s, f) => s + f.n, 0);
+    res.innerHTML = `
+      <div class="kpis">
+        ${kpi(t.nuevos.toLocaleString('es-CO'), 'Oportunidades nuevas detectadas')}
+        ${kpi(t.valorNuevos ? pesos(t.valorNuevos) : '—', 'Valor base de esas oportunidades')}
+        ${kpi(t.mensajes.toLocaleString('es-CO'), 'Mensajes de WhatsApp enviados')}
+        ${kpi(t.tasaExito === null ? '—' : `${Math.round(t.tasaExito * 100)} %`, 'Ganados sobre cerrados (ganados + perdidos)')}
+        ${kpi(`${t.ejecuciones}${t.ejecucionesConError ? ` <small>(${t.ejecucionesConError} con avisos)</small>` : ''}`, 'Revisiones de SECOP')}
+      </div>
+      ${graficoDiario('Oportunidades nuevas por día', m.serie, 'nuevos', 'oportunidades nuevas')}
+      <div class="graficos">
+        ${graficoBarras('Embudo comercial (todos los procesos guardados)', embudo, 'estado', totalEmbudo, 'Estado')}
+        ${graficoBarras('Nuevas por perfil', m.porPerfil, 'nombre', t.nuevos, 'Perfil')}
+        ${graficoBarras('Nuevas por modalidad', m.porModalidad, 'nombre', t.nuevos, 'Modalidad')}
+        ${graficoDiario('Mensajes de WhatsApp por día', m.serie, 'mensajes', 'mensajes')}
+      </div>
+      <p class="ayuda">Una oportunidad puede encajar en varios perfiles, así que la suma por perfil puede ser mayor que el total. El valor del embudo es la suma del precio base de SECOP.</p>`;
+  } catch (err) {
+    res.innerHTML = `<div class="vacio">${esc(err.message)}</div>`;
+  }
+}
+$('#m-dias').addEventListener('change', cargarMetricas);
+
+// ---------- CONFIGURACIÓN ----------
+const lineas = (txt) => txt.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+
+function editorPerfil(p) {
+  return `
+  <div class="perfil-ed" data-id="${esc(p.id)}">
+    <div class="campo"><label>Nombre</label><input data-f="nombre" value="${esc(p.nombre)}"></div>
+    <div class="campo"><label>Peso</label><input data-f="peso" type="number" min="1" max="10" value="${p.peso}"></div>
+    <label class="check"><input data-f="activo" type="checkbox" ${p.activo ? 'checked' : ''}> Activo</label>
+    <button type="button" class="btn peq peligro" data-acc="quitar">Quitar</button>
+    <div class="campo palabras"><label>Palabras clave (una por línea o separadas por comas)</label>
+      <textarea data-f="palabras" rows="3">${esc(p.palabras.join(', '))}</textarea></div>
+  </div>`;
+}
+
+function pintarConfig() {
+  const a = estado.ajustes;
+  const al = a.alerta;
+  $('#c-activa').checked = al.activa;
+  $('#c-hora').value = al.hora;
+  $('#c-dias').innerHTML = DIAS_SEMANA.map((d, i) => `<label><input type="checkbox" value="${i}" ${al.dias.includes(i) ? 'checked' : ''}> ${d}</label>`).join('');
+  $('#c-dias-atras').value = al.diasAtras;
+  $('#c-puntaje').value = al.puntajeMinimo;
+  $('#c-valor').value = al.valorMinimo || 0;
+  $('#c-telefonos').value = (al.telefonos || []).join(', ');
+  $(`input[name="c-canal"][value="${al.canal === 'web' ? 'web' : 'meta'}"]`).checked = true;
+  $('#c-plantilla').value = al.plantilla || '';
+  $('#c-idioma').value = al.idioma || 'es';
+  $('#c-max').value = al.maxMensajes || 10;
+  $('#c-max-web').value = al.maxProcesosWeb || 15;
+  estado.gruposMarcados = new Map((al.grupos || []).map((g) => [g.id, g.nombre]));
+  pintarGrupos();
+  $('#c-cierres').checked = al.avisarCierres;
+  $('#perfiles').innerHTML = a.perfiles.map(editorPerfil).join('');
+  $('#c-exclusiones').value = a.exclusiones.join(', ');
+  $('#c-modalidades').innerHTML = estado.info.modalidades.map((m) => `<label><input type="checkbox" value="${esc(m)}" ${a.modalidades.includes(m) ? 'checked' : ''}> ${esc(m)}</label>`).join('');
+  $('#c-deptos').innerHTML = DEPARTAMENTOS.map((d) => `<label><input type="checkbox" value="${esc(d)}" ${a.departamentos.includes(d) ? 'checked' : ''}> ${esc(d)}</label>`).join('');
+
+  mostrarCanal();
+  refrescarWeb();
+}
+
+// ---------- WhatsApp: canal, vinculación (WhatsApp Web) y grupos ----------
+const canalElegido = () => $('input[name="c-canal"]:checked')?.value || 'meta';
+
+function mostrarCanal() {
+  const canal = canalElegido();
+  $$('[data-canal]').forEach((el) => { el.hidden = el.dataset.canal !== canal; });
+  const wa = estado.info.whatsapp || {};
+  let aviso = '';
+  if (canal === 'meta' && !wa.meta) {
+    aviso = 'La API oficial no está configurada en este servidor (<code>WHATSAPP_PHONE_NUMBER_ID</code> y <code>WHATSAPP_ACCESS_TOKEN</code>). Mientras tanto, la alerta solo guarda lo nuevo en la Bandeja.';
+  } else if (canal === 'web' && !wa.web?.habilitado) {
+    aviso = 'WhatsApp Web está deshabilitado en este servidor (<code>WHATSAPP_WEB_ENABLED=true</code> solo en producción). Vincule el número desde la app de producción.';
+  }
+  $('#aviso-wa').innerHTML = aviso;
+  $('#aviso-wa').classList.toggle('oculto', !aviso);
+}
+$$('input[name="c-canal"]').forEach((r) => r.addEventListener('change', mostrarCanal));
+
+const ETIQUETA_WEB = { DESCONECTADO: 'Sin vincular', CONECTANDO: 'Conectando…', QR: 'Esperando vinculación', CONECTADO: 'Conectado' };
+let sondeoWeb = null;
+
+function pintarWeb(s) {
+  estado.web = s;
+  const conectado = s.estado === 'CONECTADO';
+  $('#wa-estado').innerHTML = `<span class="wa-punto ${conectado ? 'ok' : s.estado === 'DESCONECTADO' ? '' : 'espera'}"></span> ${esc(ETIQUETA_WEB[s.estado] || s.estado)}${conectado && s.telefono ? ` · +${esc(s.telefono)}${s.nombre ? ` (${esc(s.nombre)})` : ''}` : ''}`;
+  $('#wa-error').textContent = s.error || '';
+  $('#wa-vinculo').innerHTML = s.qr
+    ? `<img src="${esc(s.qr)}" alt="Código QR para vincular WhatsApp" width="220" height="220">`
+    : s.codigo
+      ? `<div class="wa-codigo">${esc(s.codigo.replace(/(.{4})(.{4})/, '$1-$2'))}</div><p class="ayuda" style="margin:0">Dispositivos vinculados → Vincular con el número de teléfono</p>`
+      : '';
+  for (const id of ['#wa-qr', '#wa-codigo', '#wa-tel']) $(id).disabled = !s.habilitado || conectado;
+  $('#wa-desconectar').disabled = !s.habilitado || s.estado === 'DESCONECTADO';
+  $('#wa-grupos-cargar').disabled = !conectado;
+
+  // Mientras espera el QR o la conexión, consulta el estado cada 3 s (solo con la pestaña abierta).
+  clearTimeout(sondeoWeb);
+  if (['QR', 'CONECTANDO'].includes(s.estado) && $('#tab-config').classList.contains('activa')) {
+    sondeoWeb = setTimeout(refrescarWeb, 3000);
+  }
+}
+
+async function refrescarWeb() {
+  try {
+    pintarWeb(await api('/api/whatsapp/web'));
+  } catch (err) {
+    $('#wa-error').textContent = err.message;
+  }
+}
+
+async function accionWeb(boton, ruta, cuerpo) {
+  boton.disabled = true;
+  try {
+    pintarWeb(await api(ruta, { method: 'POST', body: cuerpo }));
+  } catch (err) {
+    toast(err.message, true);
+    boton.disabled = false;
+  }
+}
+$('#wa-qr').addEventListener('click', (e) => accionWeb(e.target, '/api/whatsapp/web/conectar', {}));
+$('#wa-codigo').addEventListener('click', (e) => {
+  const telefono = $('#wa-tel').value.trim();
+  if (!telefono) { toast('Escriba el número que va a vincular', true); return; }
+  accionWeb(e.target, '/api/whatsapp/web/conectar', { telefono });
+});
+$('#wa-desconectar').addEventListener('click', (e) => {
+  if (confirm('¿Desvincular el número de WhatsApp Web? Habrá que volver a escanear el QR.')) accionWeb(e.target, '/api/whatsapp/web/desconectar');
+});
+
+function pintarGrupos() {
+  const marcados = estado.gruposMarcados || new Map();
+  // Los ya elegidos se muestran aunque no se hayan cargado los grupos del número.
+  const lista = new Map([...marcados].map(([id, nombre]) => [id, { id, nombre, miembros: null }]));
+  for (const g of estado.gruposWeb || []) lista.set(g.id, g);
+  $('#c-grupos').innerHTML = lista.size
+    ? [...lista.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')).map((g) => `
+      <label><input type="checkbox" value="${esc(g.id)}" data-nombre="${esc(g.nombre)}" ${marcados.has(g.id) ? 'checked' : ''}> ${esc(g.nombre)}${g.miembros ? ` <small>(${g.miembros})</small>` : ''}</label>`).join('')
+    : '<span class="ayuda" style="margin:0">Vincule el número y pulse "Cargar grupos del número". Solo aparecen los grupos de los que ese número es miembro.</span>';
+}
+$('#c-grupos').addEventListener('change', (e) => {
+  const i = e.target;
+  if (i.checked) estado.gruposMarcados.set(i.value, i.dataset.nombre);
+  else estado.gruposMarcados.delete(i.value);
+});
+$('#wa-grupos-cargar').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try {
+    estado.gruposWeb = await api('/api/whatsapp/web/grupos');
+    pintarGrupos();
+    toast(`${estado.gruposWeb.length} grupos encontrados`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    e.target.disabled = false;
+  }
+});
+
+$('#btn-add-perfil').addEventListener('click', () => {
+  $('#perfiles').insertAdjacentHTML('beforeend', editorPerfil({ id: `p${Date.now()}`, nombre: 'Nuevo perfil', peso: 3, activo: true, palabras: [] }));
+});
+$('#perfiles').addEventListener('click', (e) => {
+  if (e.target.dataset.acc === 'quitar' && confirm('¿Quitar este perfil?')) e.target.closest('.perfil-ed').remove();
+});
+
+function leerConfig() {
+  return {
+    alerta: {
+      activa: $('#c-activa').checked,
+      hora: $('#c-hora').value || '07:00',
+      dias: $$('#c-dias input:checked').map((i) => Number(i.value)),
+      diasAtras: Number($('#c-dias-atras').value) || 5,
+      puntajeMinimo: Number($('#c-puntaje').value) || 1,
+      valorMinimo: Number($('#c-valor').value) || 0,
+      canal: canalElegido(),
+      telefonos: lineas($('#c-telefonos').value),
+      grupos: [...(estado.gruposMarcados || new Map())].map(([id, nombre]) => ({ id, nombre })),
+      plantilla: $('#c-plantilla').value.trim(),
+      idioma: $('#c-idioma').value.trim() || 'es',
+      maxMensajes: Number($('#c-max').value) || 10,
+      maxProcesosWeb: Number($('#c-max-web').value) || 15,
+      avisarCierres: $('#c-cierres').checked,
+    },
+    perfiles: $$('#perfiles .perfil-ed').map((el) => ({
+      id: el.dataset.id,
+      nombre: $('[data-f="nombre"]', el).value.trim() || 'Sin nombre',
+      peso: Number($('[data-f="peso"]', el).value) || 1,
+      activo: $('[data-f="activo"]', el).checked,
+      palabras: lineas($('[data-f="palabras"]', el).value),
+    })),
+    exclusiones: lineas($('#c-exclusiones').value),
+    modalidades: $$('#c-modalidades input:checked').map((i) => i.value),
+    departamentos: $$('#c-deptos input:checked').map((i) => i.value),
+  };
+}
+
+$('#form-config').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const datos = leerConfig();
+  if (!datos.modalidades.length) { toast('Marque al menos una modalidad', true); return; }
+  try {
+    estado.ajustes = await api('/api/ajustes', { method: 'PUT', body: datos });
+    pintarFiltrosBusqueda();
+    toast('Configuración guardada');
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$('#btn-restaurar').addEventListener('click', async () => {
+  if (!confirm('¿Volver a los perfiles, exclusiones y alerta iniciales? Se pierden los cambios.')) return;
+  estado.ajustes = await api('/api/ajustes/restaurar', { method: 'POST' });
+  pintarConfig();
+  pintarFiltrosBusqueda();
+  toast('Valores iniciales restaurados');
+});
+
+$('#btn-probar').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try {
+    // Guarda primero para probar con lo que está en pantalla.
+    estado.ajustes = await api('/api/ajustes', { method: 'PUT', body: leerConfig() });
+    const r = await api('/api/alertas/probar', { method: 'POST' });
+    toast(`Prueba enviada: ${r.enviado.join(' y ')}`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    e.target.disabled = false;
+  }
+});
+
+async function cargarEjecuciones() {
+  const filas = await api('/api/alertas/ejecuciones');
+  $('#tabla-ejec tbody').innerHTML = filas.length ? filas.map((f) => `
+    <tr>
+      <td>${esc(fmtFecha(new Date(f.inicio)))}</td>
+      <td>${esc(f.origen)}${f.por && f.por !== 'sistema' ? `<div class="ayuda" style="margin:0">${esc(f.por)}</div>` : ''}</td>
+      <td class="num">${f.encontrados}</td>
+      <td class="num">${f.nuevos}</td>
+      <td>${esc(f.enviado || '—')}</td>
+      <td>${esc(f.error || (f.fin ? '' : 'en curso…'))}</td>
+    </tr>`).join('') : '<tr><td colspan="6" class="ayuda">Aún no hay ejecuciones.</td></tr>';
+}
+
+// ---------- sesión ----------
+const mostrar = (vista) => {
+  $('#vista-cargando').hidden = true;
+  $('#vista-login').hidden = vista !== 'login';
+  $('#vista-app').hidden = vista !== 'app';
+};
+
+/** Mensaje en español según el código de error de Firebase Auth. */
+function mensajeErrorLogin(err) {
+  const codigo = err?.code || '';
+  if (/invalid-credential|wrong-password|user-not-found|invalid-login-credentials|invalid-email/.test(codigo)) return 'Correo o contraseña incorrectos.';
+  if (codigo.includes('too-many-requests')) return 'Demasiados intentos seguidos: Firebase bloqueó el acceso un rato. Espere unos minutos o use "Olvidé mi contraseña".';
+  if (codigo.includes('user-disabled')) return 'Este usuario está deshabilitado en Firebase.';
+  if (codigo.includes('network-request-failed')) return 'No hay conexión con Firebase. Revise la red.';
+  if (/api-key|referer|unauthorized-domain|app-not-authorized/.test(codigo)) return `La configuración de Firebase del frontend no sirve para este dominio (${codigo}). Revise las variables VITE_FIREBASE_*.`;
+  return `No se pudo iniciar sesión (${codigo || err?.message || 'error desconocido'}).`;
+}
+
+const avisoLogin = (texto) => { $('#login-error').textContent = texto; };
+
+$('#form-login').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const b = $('#form-login button[type="submit"]');
+  b.disabled = true;
+  avisoLogin('Verificando…');
+  try {
+    await signInWithEmailAndPassword(auth, $('#login-email').value.trim(), $('#login-clave').value);
+    // onAuthStateChanged continúa con la carga de la app.
+  } catch (err) {
+    console.error('[login]', err);
+    avisoLogin(mensajeErrorLogin(err));
+    b.disabled = false;
+  }
+});
+
+$('#btn-olvide').addEventListener('click', async () => {
+  const email = $('#login-email').value.trim();
+  if (!email) { $('#login-error').textContent = 'Escriba su correo y vuelva a pulsar "Olvidé mi contraseña".'; return; }
+  try {
+    await sendPasswordResetEmail(auth, email);
+    $('#login-error').textContent = 'Le enviamos un correo para cambiar la contraseña.';
+  } catch {
+    $('#login-error').textContent = 'No se pudo enviar el correo. Revise la dirección.';
+  }
+});
+
+$('#btn-salir').addEventListener('click', () => signOut(auth));
+
+async function iniciar() {
+  avisoLogin('Sesión iniciada. Cargando el radar…');
+  try {
+    [estado.ajustes] = await Promise.all([api('/api/ajustes'), cargarInfo()]);
+  } catch (e) {
+    console.error('[iniciar]', e);
+    const motivo = e.status === 403 || e.status === 401
+      ? e.message // sin permiso o sesión rechazada por la API
+      : `No se pudo conectar con la API (${import.meta.env.VITE_API_URL || 'http://localhost:3100'}): ${e.message}`;
+    await signOut(auth).catch(() => {});
+    mostrar('login');
+    avisoLogin(motivo);
+    $('#form-login button[type="submit"]').disabled = false;
+    return;
+  }
+  avisoLogin('');
+  mostrar('app');
+  $('#usuario').textContent = estado.info.usuario?.email || '';
+  pintarFiltrosBusqueda();
+  pintarFiltroSeg();
+  // Panorama: por defecto, el mes en curso.
+  const hoy = new Date();
+  $('#p-desde').value = new Date(hoy.getFullYear(), hoy.getMonth(), 1).toLocaleDateString('en-CA');
+  $('#p-hasta').value = hoy.toLocaleDateString('en-CA');
+  cargarFrescura();
+  const inicial = location.hash.slice(1);
+  activarTab(TABS.includes(inicial) ? inicial : 'bandeja');
+}
+
+onAuthStateChanged(auth, (usuario) => {
+  if (usuario) {
+    iniciar().catch((e) => {
+      console.error('[iniciar]', e);
+      mostrar('login');
+      avisoLogin(`Error al cargar la app: ${e.message}`);
+    });
+  } else {
+    mostrar('login');
+  }
+});
