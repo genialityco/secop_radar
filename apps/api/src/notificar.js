@@ -51,11 +51,14 @@ export function lineaProceso(p, prefijo = '') {
   ].filter(Boolean).join(' · '));
 }
 
-export function mensajesMeta({ nuevos, porCerrar }, maximo = 10) {
+// urgente: revisión de cada hora, solo lo de puntaje alto.
+export function mensajesMeta({ nuevos, porCerrar }, maximo = 10, { urgente = false } = {}) {
   const mensajes = porCerrar.map((p) => ({ procesoId: p.id, tipo: 'cierre', texto: lineaProceso(p, '⏰ Cierra en menos de 48 h: ') }));
   const vigentes = nuevosVigentes(nuevos);
   const cupo = Math.max(0, maximo - mensajes.length);
-  for (const p of vigentes.slice(0, cupo)) mensajes.push({ procesoId: p.id, tipo: 'nuevo', texto: lineaProceso(p) });
+  for (const p of vigentes.slice(0, cupo)) {
+    mensajes.push({ procesoId: p.id, tipo: urgente ? 'urgente' : 'nuevo', texto: lineaProceso(p, urgente ? '🔥 Alta afinidad: ' : '') });
+  }
   const restantes = vigentes.length - Math.min(cupo, vigentes.length);
   if (restantes > 0) {
     const web = process.env.WEB_URL ? ` ${process.env.WEB_URL}` : '';
@@ -80,15 +83,17 @@ function bloqueWeb(p) {
   ].filter(Boolean).join('\n');
 }
 
-export function mensajesWeb({ nuevos, porCerrar }, maximo = 15) {
+export function mensajesWeb({ nuevos, porCerrar }, maximo = 15, { urgente = false } = {}) {
   const vigentes = nuevosVigentes(nuevos);
   const incluidos = vigentes.slice(0, maximo);
   const restantes = vigentes.length - incluidos.length;
   const minima = vigentes.filter((p) => p.modalidad === 'Mínima cuantía').length;
+  if (urgente && !vigentes.length) return [];
 
   const partes = [[
-    '🟠 *Radar SECOP · Geniality*',
+    urgente ? '🔥 *Radar SECOP · Alta afinidad*' : '🟠 *Radar SECOP · Geniality*',
     `${vigentes.length} oportunidad${vigentes.length === 1 ? '' : 'es'} nueva${vigentes.length === 1 ? '' : 's'}`
+      + (urgente ? ' con puntaje alto' : '')
       + (minima ? ` (${minima} de mínima cuantía, sin RUP)` : '')
       + (porCerrar.length ? ` · ${porCerrar.length} en seguimiento por cerrar` : ''),
   ].join('\n')];
@@ -96,8 +101,10 @@ export function mensajesWeb({ nuevos, porCerrar }, maximo = 15) {
     partes.push('⏰ *Cierran en menos de 48 h*');
     for (const p of porCerrar) partes.push(bloqueWeb(p));
   }
-  if (incluidos.length) {
+  if (incluidos.length && !urgente) {
     partes.push(`🆕 *Nuevas, de mayor a menor puntaje*${restantes > 0 ? ` (top ${incluidos.length})` : ''}`);
+  }
+  if (incluidos.length) {
     for (const p of incluidos) partes.push(bloqueWeb(p));
   }
   partes.push([
@@ -178,11 +185,13 @@ export async function enviarMensajes(alerta, mensajes) {
   return { enviados, destinos: lista.length, errores, registros };
 }
 
-/** Arma y envía la alerta del día por el canal configurado. */
-export function enviarAlerta(alerta, contenido) {
+/** Arma y envía la alerta (la del día o, con urgente, la de cada hora) por el canal configurado. */
+export function enviarAlerta(alerta, contenido, opciones = {}) {
   const mensajes = alerta.canal === 'web'
-    ? mensajesWeb(contenido, alerta.maxProcesosWeb)
-    : mensajesMeta(contenido, alerta.maxMensajes);
+    ? mensajesWeb(contenido, alerta.maxProcesosWeb, opciones)
+    : mensajesMeta(contenido, alerta.maxMensajes, opciones);
+  // Solo había procesos que ya cerraron: nada que avisar.
+  if (!mensajes.length) return Promise.resolve({ enviados: 0, destinos: 0, errores: [], registros: [] });
   return enviarMensajes(alerta, mensajes);
 }
 

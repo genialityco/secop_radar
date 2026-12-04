@@ -271,6 +271,17 @@
         </div>
 
         <div class="panel">
+          <h2>Revisión cada hora</h2>
+          <p class="ayuda">Además de la alerta diaria, revisa cada hora (a los :30, los mismos días) y avisa de inmediato lo nuevo con puntaje alto. Lo que se avisa aquí ya no se repite en la alerta diaria. Los datos abiertos de SECOP se cargan una vez al día, a una hora variable: esta revisión avisa poco después de cada carga.</p>
+          <div class="filtros">
+            <div class="campo fila"><label class="check"><input id="c-hora-activa" type="checkbox"> Revisión cada hora activada</label></div>
+            <div class="campo"><label for="c-hora-puntaje">Puntaje mínimo para avisar de inmediato</label><input id="c-hora-puntaje" type="number" min="1" max="50"></div>
+            <div class="campo"><label for="c-hora-desde">Desde las (hora, 0–23)</label><input id="c-hora-desde" type="number" min="0" max="23"></div>
+            <div class="campo"><label for="c-hora-hasta">Hasta las (hora, 0–23)</label><input id="c-hora-hasta" type="number" min="0" max="23"></div>
+          </div>
+        </div>
+
+        <div class="panel">
           <h2>WhatsApp</h2>
           <div id="aviso-wa" class="aviso oculto"></div>
           <div class="filtros">

@@ -115,5 +115,12 @@ export const DEFAULTS = {
     maxMensajes: 10, // canal 'meta': mensajes por número en cada ejecución; el resto queda en la Bandeja
     maxProcesosWeb: 15, // canal 'web': oportunidades en el resumen
     avisarCierres: true, // recordar procesos en seguimiento que cierran en < 48 h
+    // Revisión cada hora (a los :30, los días de arriba): avisa de inmediato lo nuevo con puntaje
+    // alto. Lo avisado ya no se repite en la alerta diaria. El dataset se carga una vez al día:
+    // esto avisa poco después de cada carga, en vez de esperar a la hora de la alerta.
+    cadaHoraActiva: false,
+    cadaHoraPuntaje: 15,
+    cadaHoraDesde: 7, // primera y última hora (Colombia) en que se revisa
+    cadaHoraHasta: 19,
   },
 };

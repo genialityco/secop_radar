@@ -715,6 +715,10 @@ function pintarConfig() {
   estado.gruposMarcados = new Map((al.grupos || []).map((g) => [g.id, g.nombre]));
   pintarGrupos();
   $('#c-cierres').checked = al.avisarCierres;
+  $('#c-hora-activa').checked = Boolean(al.cadaHoraActiva);
+  $('#c-hora-puntaje').value = al.cadaHoraPuntaje ?? 15;
+  $('#c-hora-desde').value = al.cadaHoraDesde ?? 7;
+  $('#c-hora-hasta').value = al.cadaHoraHasta ?? 19;
   $('#perfiles').innerHTML = a.perfiles.map(editorPerfil).join('');
   $('#c-exclusiones').value = a.exclusiones.join(', ');
   $('#c-modalidades').innerHTML = estado.info.modalidades.map((m) => `<label><input type="checkbox" value="${esc(m)}" ${a.modalidades.includes(m) ? 'checked' : ''}> ${esc(m)}</label>`).join('');
@@ -828,6 +832,11 @@ $('#perfiles').addEventListener('click', (e) => {
   if (e.target.dataset.acc === 'quitar' && confirm('¿Quitar este perfil?')) e.target.closest('.perfil-ed').remove();
 });
 
+const horaValida = (v, porDefecto) => {
+  const n = Number(v);
+  return v !== '' && Number.isInteger(n) && n >= 0 && n <= 23 ? n : porDefecto;
+};
+
 function leerConfig() {
   return {
     alerta: {
@@ -845,6 +854,10 @@ function leerConfig() {
       maxMensajes: Number($('#c-max').value) || 10,
       maxProcesosWeb: Number($('#c-max-web').value) || 15,
       avisarCierres: $('#c-cierres').checked,
+      cadaHoraActiva: $('#c-hora-activa').checked,
+      cadaHoraPuntaje: Number($('#c-hora-puntaje').value) || 15,
+      cadaHoraDesde: horaValida($('#c-hora-desde').value, 7),
+      cadaHoraHasta: horaValida($('#c-hora-hasta').value, 19),
     },
     perfiles: $$('#perfiles .perfil-ed').map((el) => ({
       id: el.dataset.id,

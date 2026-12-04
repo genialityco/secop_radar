@@ -239,6 +239,11 @@ export async function terminarEjecucion(id, datos) {
   await col.ejecuciones.doc(id).set({ ...datos, fin: FieldValue.serverTimestamp() }, { merge: true });
 }
 
+/** Para las revisiones de cada hora que no encontraron nada: no llenan el historial. */
+export async function borrarEjecucion(id) {
+  await col.ejecuciones.doc(id).delete();
+}
+
 export async function listarEjecuciones(limite = 20) {
   const snap = await col.ejecuciones.orderBy('inicio', 'desc').limit(limite).get();
   return snap.docs.map((d) => aJson({ id: d.id, ...d.data() }));
