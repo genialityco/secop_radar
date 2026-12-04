@@ -31,6 +31,8 @@ function datosSecop(p) {
   for (const k of CAMPOS_INTERNOS) delete datos[k];
   // Una adjudicación ya registrada no se borra porque una verificación posterior falle o no la vea.
   if (!datos.avance) delete datos.avance;
+  // Ni un enlace ya guardado porque esta carga aún no lo traiga.
+  if (!datos.url) delete datos.url;
   return datos;
 }
 

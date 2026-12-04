@@ -5,7 +5,9 @@
 //    Un mensaje por oportunidad, solo a números.
 //  - 'web': WhatsApp Web con Baileys (no oficial). Texto libre con formato: un resumen
 //    por destino, a números y a grupos.
-import { fechaColombia, fechaCorta, normalizarTelefono, pesos } from '@secop/shared';
+import {
+  enlaceDirectoSecop, enlaceSecop, fechaColombia, fechaCorta, normalizarTelefono, pesos,
+} from '@secop/shared';
 import { enviarPlantilla, metaConfigurado, parametroSeguro } from './whatsapp/meta.js';
 import { enviarTextoWeb, estadoWeb, webHabilitado } from './whatsapp/web.js';
 
@@ -19,6 +21,14 @@ const recortar = (s = '', n) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 const cierreTexto = (p) => (p.cierre ? fechaCorta(fechaColombia(p.cierre)) : 'ver en SECOP');
+
+/**
+ * Enlace al proceso. Si datos.gov.co aún no lo trae (llega como la página de inicio de
+ * sesión), la referencia para buscarlo y el buscador público de SECOP.
+ */
+const enlaceTexto = (p) => (enlaceDirectoSecop(p.url)
+  ? p.url
+  : `Buscar en SECOP la ref. ${p.referencia || p.id}: ${enlaceSecop(p)}`);
 
 /** Nuevos sin los que ya cerraron (siguen en la Bandeja), de mayor a menor puntaje. */
 function nuevosVigentes(nuevos) {
@@ -37,7 +47,7 @@ export function lineaProceso(p, prefijo = '') {
     pesos(p.precioBase),
     `Cierre: ${cierreTexto(p)}`,
     `Puntaje ${p.puntaje}`,
-    p.url,
+    enlaceTexto(p),
   ].filter(Boolean).join(' · '));
 }
 
@@ -66,7 +76,7 @@ function bloqueWeb(p) {
     `*${p.puntaje} · ${recortar(plano(p.nombre), 160)}*`,
     `${recortar(plano(p.entidad), 90)}${p.departamento ? ` (${plano(p.departamento)})` : ''}`,
     `${plano(p.modalidad)} · ${pesos(p.precioBase)} · Cierre: ${cierreTexto(p)}`,
-    p.url || '',
+    enlaceTexto(p),
   ].filter(Boolean).join('\n');
 }
 

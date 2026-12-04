@@ -1,5 +1,6 @@
 // Cliente de los datos abiertos de SECOP II (datos.gov.co, API Socrata/SODA).
 // Dataset "SECOP II - Procesos de Contratación": https://www.datos.gov.co/d/p6dx-8zbt
+import { enlaceDirectoSecop } from '@secop/shared';
 import { evaluar, patronLike } from './scoring.js';
 import { verificarAvance } from './avance.js';
 
@@ -70,7 +71,8 @@ export function normalizar(f) {
     unidad: limpio(f.nombre_de_la_unidad_de),
     manifestaciones: num(f.proveedores_que_manifestaron) || 0,
     respuestas: num(f.respuestas_al_procedimiento) || 0,
-    url: f.urlproceso?.url || '',
+    // Vacío mientras datos.gov.co solo trae la página de inicio de sesión (ver enlaceSecop).
+    url: enlaceDirectoSecop(f.urlproceso?.url),
   };
 }
 

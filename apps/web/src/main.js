@@ -2,7 +2,7 @@
 import './styles.css';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
-  DEPARTAMENTOS, ETIQUETA_ESTADO, fechaColombia, fechaCorta, fechaUtc, pesos,
+  BUSCADOR_SECOP, DEPARTAMENTOS, ETIQUETA_ESTADO, enlaceDirectoSecop, enlaceSecop, fechaColombia, fechaCorta, fechaUtc, pesos,
 } from '@secop/shared';
 import { auth } from './firebase.js';
 import { api } from './api.js';
@@ -93,7 +93,9 @@ function tarjeta(p, { modo }) {
     <div class="puntaje" title="Afinidad con Geniality según los perfiles"><div class="n">${p.puntaje ?? 0}</div><div class="t">puntaje</div></div>
     <div class="acc">
       ${acciones}
-      ${p.url ? `<a class="btn peq" href="${esc(p.url)}" target="_blank" rel="noopener">Abrir en SECOP ↗</a>` : ''}
+      ${enlaceDirectoSecop(p.url)
+    ? `<a class="btn peq" href="${esc(p.url)}" target="_blank" rel="noopener">Abrir en SECOP ↗</a>`
+    : `<a class="btn peq" href="${esc(BUSCADOR_SECOP)}" target="_blank" rel="noopener" title="SECOP aún no publica el enlace directo: busque la referencia">Buscar en SECOP ↗</a>`}
       <span class="ayuda" style="margin:0">${esc(p.referencia || p.id)}</span>
     </div>
   </article>`;
@@ -518,7 +520,7 @@ async function cargarSeguimiento() {
     lista.sort((a, b) => cierreMs(a) - cierreMs(b));
     tb.innerHTML = lista.length ? lista.map((p) => `
       <tr data-id="${esc(p.id)}">
-        <td><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.nombre.slice(0, 140))}</a>
+        <td><a href="${esc(enlaceSecop(p))}" target="_blank" rel="noopener">${esc(p.nombre.slice(0, 140))}</a>
           <div class="ayuda" style="margin:.2rem 0 0">${esc(p.entidad)}</div>
           ${avanceHtml(p.avance)}
           ${ultimoCambio(p)}</td>

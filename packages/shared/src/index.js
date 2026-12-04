@@ -48,6 +48,18 @@ export const pesos = (v) => {
   return `$${Math.round(v).toLocaleString('es-CO')}`;
 };
 
+// ---------- Enlace al proceso en SECOP II ----------
+// datos.gov.co carga los procesos recién publicados con la página de inicio de sesión
+// (…/STS/Users/Login/Index) en "urlproceso" y el enlace real (…?noticeUID=CO1.NTC…)
+// llega en una carga posterior. Mientras tanto se usa el buscador público de procesos.
+export const BUSCADOR_SECOP = 'https://community.secop.gov.co/Public/Tendering/ContractNoticeManagement/Index?currentLanguage=es-CO&Page=login&Country=CO&SkinName=CCE';
+
+/** El enlace si lleva al aviso del proceso; '' si es la página de inicio de sesión u otra. */
+export const enlaceDirectoSecop = (url) => (/[?&]noticeUID=/i.test(url || '') ? url : '');
+
+/** Enlace del proceso, o el buscador público de SECOP si aún no lo hay. */
+export const enlaceSecop = (p) => enlaceDirectoSecop(p?.url) || BUSCADOR_SECOP;
+
 const conZona = (iso) => /(Z|[+-]\d\d:\d\d)$/.test(iso);
 
 /** Fechas de cierre del dataset: vienen sin zona horaria y están en hora de Colombia. */
