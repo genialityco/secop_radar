@@ -1,7 +1,8 @@
 // Cliente de los datos abiertos de SECOP II (datos.gov.co, API Socrata/SODA).
 // Dataset "SECOP II - Procesos de Contratación": https://www.datos.gov.co/d/p6dx-8zbt
 import { enlaceDirectoSecop } from '@secop/shared';
-import { evaluar, patronLike } from './scoring.js';
+import { patronLike } from './scoring.js';
+import { agruparFases, clasificar, enriquecer, motivoFuera } from './vigilancia.js';
 import { verificarAvance } from './avance.js';
 
 export const DATASET_PROCESOS = 'https://www.datos.gov.co/resource/p6dx-8zbt.json';
@@ -39,6 +40,9 @@ export async function consultar(params, dataset = DATASET) {
 }
 
 const num = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+/** "V1.80111500" y "V180111500" → "80111500" */
+const codigosUnspsc = (f) => [...new Set([f.codigo_principal_de_categoria, ...String(f.categorias_adicionales || '').split(',')]
+  .map((c) => String(c || '').trim().replace(/^V1\.?/i, '')).filter((c) => /^\d{8}$/.test(c)))];
 const limpio = (v) => (!v || /^no definido$|^no aplica$/i.test(v) ? '' : v);
 
 /** Convierte una fila cruda del dataset en un objeto más manejable. */
@@ -67,10 +71,14 @@ export function normalizar(f) {
     // Fecha de recepción de ofertas (no siempre viene diligenciada).
     cierre: f.fecha_de_recepcion_de || null,
     aperturaOfertas: f.fecha_de_apertura_de_respuesta || null,
-    categoria: limpio(f.codigo_principal_de_categoria) === 'UNSPECIFIED' ? '' : limpio(f.codigo_principal_de_categoria),
+    codigos: codigosUnspsc(f),
+    apertura: f.estado_de_apertura_del_proceso || '',
+    adjudicado: f.adjudicado === 'Si',
     unidad: limpio(f.nombre_de_la_unidad_de),
-    manifestaciones: num(f.proveedores_que_manifestaron) || 0,
-    respuestas: num(f.respuestas_al_procedimiento) || 0,
+    // null = el dato no vino (el factor competencia queda neutro)
+    manifestaciones: num(f.proveedores_que_manifestaron),
+    respuestas: num(f.respuestas_al_procedimiento),
+    visualizaciones: num(f.visualizaciones_del),
     // Vacío mientras datos.gov.co solo trae la página de inicio de sesión (ver enlaceSecop).
     url: enlaceDirectoSecop(f.urlproceso?.url),
   };
@@ -117,81 +125,108 @@ async function traerTodo(where) {
   return { filas, truncado: true };
 }
 
+// ---------- Consulta diaria ----------
+const CAMPOS = [
+  'id_del_proceso', 'id_del_portafolio', 'referencia_del_proceso', 'entidad', 'nit_entidad', 'departamento_entidad', 'ciudad_entidad',
+  'ordenentidad', 'nombre_del_procedimiento', 'descripci_n_del_procedimiento', 'fase', 'estado_del_procedimiento',
+  'estado_de_apertura_del_proceso', 'modalidad_de_contratacion', 'justificaci_n_modalidad_de', 'tipo_de_contrato', 'precio_base',
+  'duracion', 'unidad_de_duracion', 'fecha_de_publicacion_del', 'fecha_de_ultima_publicaci', 'fecha_de_recepcion_de',
+  'fecha_de_apertura_de_respuesta', 'codigo_principal_de_categoria', 'categorias_adicionales', 'nombre_de_la_unidad_de',
+  'visualizaciones_del', 'proveedores_que_manifestaron', 'respuestas_al_procedimiento', 'adjudicado', 'urlproceso',
+].join(', ');
+const LOTE_VENTANA = 5000;
+const MAX_LOTES = 40;
+
 /**
- * Busca procesos y los puntúa.
- * opciones: { dias, desde, hasta, soloAbiertos, modalidades, departamentos, valorMin, valorMax,
- *             perfilesIds (subconjunto de perfiles), texto (búsqueda libre), incluirExcluidos,
- *             puntajeMinimo (antes de verificar documentos) }
- * Con soloAbiertos (por defecto) se quitan los que ya tienen adjudicación, evaluación o
- * cancelación, aunque SECOP los siga mostrando como "Publicado" (ver avance.js).
+ * Recorre lo publicado desde `desde` y todo lo que aún no cierra, sin importar cuándo se publicó
+ * (así un atraso de datos.gov.co no deja por fuera procesos abiertos). Entrega las filas por
+ * lotes para no tener decenas de miles en memoria. Devuelve cuántas filas revisó.
  */
-export async function buscarProcesos(ajustes, opciones = {}) {
-  const base = filtrosBase({
-    soloAbiertos: true,
-    modalidades: ajustes.modalidades,
-    departamentos: ajustes.departamentos,
-    ...opciones,
-  });
-
-  const perfiles = (ajustes.perfiles || []).filter(
-    (p) => p.activo && (!opciones.perfilesIds?.length || opciones.perfilesIds.includes(p.id)),
-  );
-
-  // Una consulta por perfil (consultas más cortas y se pueden hacer en paralelo).
-  const grupos = [];
-  if (opciones.texto?.trim()) {
-    const terminos = opciones.texto.split(',').map((t) => t.trim()).filter(Boolean);
-    grupos.push(condicionPalabras(terminos));
-  } else {
-    for (const p of perfiles) {
-      const c = condicionPalabras(p.palabras);
-      if (c) grupos.push(c);
-    }
+export async function recorrerVentana({ desde, ahora = Date.now() }, alRecibir) {
+  const ahoraColombia = new Date(ahora - 5 * 3_600_000).toISOString().slice(0, 19);
+  const where = `fecha_de_publicacion_del >= ${q(fechaSoql(desde))} OR fecha_de_recepcion_de >= ${q(ahoraColombia)}`;
+  let total = 0;
+  for (let i = 0; i < MAX_LOTES; i++) {
+    const lote = await consultar({ $select: CAMPOS, $where: where, $order: ':id', $limit: LOTE_VENTANA, $offset: i * LOTE_VENTANA });
+    total += lote.length;
+    alRecibir(lote.filter((f) => f.id_del_proceso).map(normalizar));
+    if (lote.length < LOTE_VENTANA) return total;
   }
-  if (!grupos.length) return { resultados: [], truncado: false, consultados: 0 };
+  throw new Error(`La consulta superó ${MAX_LOTES * LOTE_VENTANA} procesos: reduzca los días hacia atrás`);
+}
 
-  const respuestas = await Promise.all(grupos.map((g) => traerTodo([...base, g].join(' AND '))));
-
-  const porId = new Map();
-  let truncado = false;
-  for (const { filas, truncado: t } of respuestas) {
-    truncado ||= t;
-    for (const f of filas) if (f.id_del_proceso && !porId.has(f.id_del_proceso)) porId.set(f.id_del_proceso, f);
+/** Todas las filas (fases) de cada portafolio, o las filas con esos ids. */
+export async function traerPor(campo, valores) {
+  const columna = { portafolio: 'id_del_portafolio', id: 'id_del_proceso' }[campo];
+  const unicos = [...new Set(valores.filter(Boolean))];
+  const filas = [];
+  for (let i = 0; i < unicos.length; i += 240) {
+    const lotes = [0, 60, 120, 180].map((k) => unicos.slice(i + k, i + k + 60)).filter((l) => l.length);
+    const r = await Promise.all(lotes.map((l) => consultar({
+      $select: CAMPOS, $where: `${columna} in (${l.map(q).join(', ')})`, $limit: 5000,
+    })));
+    filas.push(...r.flat().map(normalizar));
   }
+  return filas;
+}
 
-  const ajustesEval = opciones.texto?.trim()
-    ? { ...ajustes, perfiles: [{ id: 'libre', nombre: 'Búsqueda libre', peso: 3, activo: true, palabras: opciones.texto.split(',').map((t) => t.trim()) }, ...ajustes.perfiles] }
-    : { ...ajustes, perfiles };
+/** Cuándo cargó datos.gov.co el conjunto y cuál es el proceso más reciente que trae. */
+export async function estadoDataset() {
+  const [meta, ultima] = await Promise.all([
+    fetch(DATASET.replace('/resource/', '/api/views/'), { signal: AbortSignal.timeout(30_000) })
+      .then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ultimaPublicacion(),
+  ]);
+  return {
+    actualizado: meta?.rowsUpdatedAt ? new Date(meta.rowsUpdatedAt * 1000).toISOString() : null,
+    ultimaPublicacion: ultima,
+  };
+}
 
-  let resultados = [];
-  for (const fila of porId.values()) {
-    const p = normalizar(fila);
-    const ev = evaluar(p, ajustesEval);
-    if (!ev.perfiles.length) continue; // coincidencia gruesa del LIKE que no pasa el filtro fino
-    if (ev.excluidoPor && !opciones.incluirExcluidos) continue;
-    if (opciones.puntajeMinimo && ev.puntaje < opciones.puntajeMinimo) continue;
-    resultados.push({ ...p, ...ev });
+// ---------- Pestaña Buscar ----------
+const condicionCodigos = (codigos) => codigos.flatMap((c) => {
+  const prefijo = c.replace(/(00)+$/, '');
+  return [`codigo_principal_de_categoria like 'V1.${prefijo}%'`, `categorias_adicionales like '%V1${prefijo}%'`];
+});
+
+/**
+ * Búsqueda libre o por líneas, con las mismas reglas y puntaje del tablero.
+ * opciones: { dias, desde, hasta, soloAbiertos, modalidades, departamentos, valorMin, valorMax, lineasIds, texto, incluirFuera }
+ */
+export async function buscarProcesos({ vigilancia: cfg }, opciones = {}) {
+  const base = filtrosBase({ soloAbiertos: true, ...opciones });
+  const texto = opciones.texto?.trim();
+  const lineas = cfg.lineas.filter((l) => l.activo && (!opciones.lineasIds?.length || opciones.lineasIds.includes(l.id)));
+  const grupos = texto
+    ? [condicionPalabras(texto.split(','))]
+    : lineas.map((l) => {
+      const partes = [condicionPalabras(l.palabras), ...condicionCodigos(l.codigos)].filter(Boolean);
+      return partes.length ? `(${partes.join(' OR ')})` : null;
+    });
+  const consultas = grupos.filter(Boolean);
+  if (!consultas.length) return { resultados: [], truncado: false, consultados: 0, ocultos: 0 };
+
+  const respuestas = await Promise.all(consultas.map((g) => traerTodo([...base, g].join(' AND '))));
+  const porId = new Map(respuestas.flatMap((r) => r.filas).filter((f) => f.id_del_proceso).map((f) => [f.id_del_proceso, f]));
+
+  const ahora = Date.now();
+  let ocultos = 0;
+  const resultados = [];
+  for (const p of agruparFases([...porId.values()].map(normalizar)).values()) {
+    const c = clasificar(p, texto ? cfg.lineas : lineas);
+    if (!texto && !c.lineas.length && !c.excluidas.length) continue; // coincidencia gruesa del LIKE
+    // En la búsqueda libre no importa que no sea de una línea nuestra.
+    const fuera = texto && !c.lineas.length && !c.excluidas.length ? null : motivoFuera(p, c, cfg, ahora);
+    if (fuera && !opciones.incluirFuera) { ocultos++; continue; }
+    resultados.push(enriquecer({ ...p, lineas: c.lineas, motivoFuera: fuera }, cfg, ahora));
   }
-
   resultados.sort((a, b) => b.puntaje - a.puntaje || String(b.publicado).localeCompare(String(a.publicado)));
 
-  // ¿Siguen disponibles? (adjudicación / evaluación en otras filas o en los documentos)
-  const sinVerificar = Math.max(0, resultados.length - MAX_VERIFICAR);
-  const { avance, errores } = await verificarAvance(resultados.slice(0, MAX_VERIFICAR));
+  // Los que no traen fecha de cierre pueden estar ya adjudicados aunque digan "Publicado".
+  const { avance } = await verificarAvance(resultados.filter((p) => !p.cierre).slice(0, MAX_VERIFICAR));
   for (const p of resultados) p.avance = avance.get(p.id) || null;
-  const soloAbiertos = opciones.soloAbiertos !== false;
-  const descartadosPorAvance = soloAbiertos ? resultados.filter((p) => p.avance).length : 0;
-  if (soloAbiertos) resultados = resultados.filter((p) => !p.avance);
-  if (errores.length) console.warn('[avance]', errores.join(' | '));
 
-  return {
-    resultados,
-    truncado,
-    consultados: porId.size,
-    descartadosPorAvance,
-    sinVerificar,
-    avisoAvance: errores.length ? 'No se pudo verificar en SECOP si algunos procesos ya fueron adjudicados.' : null,
-  };
+  return { resultados, truncado: respuestas.some((r) => r.truncado), consultados: porId.size, ocultos };
 }
 
 /** Panorama agregado: cuántos procesos con ciertas palabras en el nombre, por modalidad y departamento. */

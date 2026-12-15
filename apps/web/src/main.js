@@ -1,428 +1,67 @@
 // Radar SECOP · interfaz
 import './styles.css';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
-import {
-  BUSCADOR_SECOP, DEPARTAMENTOS, ETIQUETA_ESTADO, enlaceDirectoSecop, enlaceSecop, fechaColombia, fechaCorta, fechaUtc, pesos,
-} from '@secop/shared';
+import { DEPARTAMENTOS, ETIQUETA_ESTADO, fechaCorta, fechaUtc, pesos } from '@secop/shared';
 import { auth } from './firebase.js';
 import { api } from './api.js';
-
-const $ = (s, el = document) => el.querySelector(s);
-const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+import { enlaceSecopHtml, ficha } from './ficha.js';
+import { mostrarTablero, VISTAS_TABLERO } from './tablero.js';
+import {
+  $, $$, activarTooltip, chipLinea, esc, estado, opcionesConConteo, plegar, toast,
+} from './ui.js';
 
 const DIAS_SEMANA = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
-const TABS = ['bandeja', 'buscar', 'seguimiento', 'metricas', 'panorama', 'config'];
-
-const estado = { ajustes: null, info: null, busqueda: [], bandeja: [], seguimiento: [] };
-
-// ---------- utilidades ----------
-const esc = (s = '') => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-
-let toastTimer;
-function toast(msg, error = false) {
-  const t = $('#toast');
-  t.textContent = msg;
-  t.className = `toast${error ? ' error' : ''}`;
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, error ? 7000 : 3500);
-}
-
-const fechaCol = fechaColombia;
 const fmtFecha = (d, conHora = true) => fechaCorta(d, { conHora });
 
-function cierreHtml(iso) {
-  const d = fechaCol(iso);
-  if (!d) return '<span title="El dataset abierto no trae la fecha de cierre de este proceso: confírmela en SECOP">Cierre: ver en SECOP</span>';
-  const horas = (d - Date.now()) / 3.6e6;
-  let cls = '';
-  let extra = '';
-  if (horas < 0) { cls = 'cierre-pasado'; extra = ' (ya cerró)'; } else if (horas < 24) { cls = 'cierre-urg'; extra = ` (en ${Math.max(1, Math.round(horas))} h)`; } else if (horas < 72) { cls = 'cierre-pronto'; extra = ` (en ${Math.round(horas / 24)} días)`; }
-  return `<span class="${cls}">Cierre: ${esc(fmtFecha(d))}${extra}</span>`;
-}
-
-const cierreMs = (p) => fechaCol(p.cierre)?.getTime() ?? Infinity;
-
-// ¿Ya no está disponible? (adjudicado, en evaluación o cancelado según SECOP o sus documentos)
-const ETIQUETA_AVANCE = {
-  adjudicado: 'Ya adjudicado',
-  evaluacion: 'En evaluación: ofertas cerradas',
-  cancelado: 'Cancelado',
-  suspendido: 'Suspendido',
+// ---------- secciones (la dirección #… dice cuál: una vista del tablero, una ficha o una pestaña) ----------
+const SECCIONES = {
+  buscar: () => {},
+  fuera: () => cargarFuera(),
+  metricas: () => cargarMetricas(),
+  panorama: () => { if (!$('#panorama-res').innerHTML.trim()) $('#form-panorama').requestSubmit(); },
+  config: () => { pintarConfig(); cargarEjecuciones(); },
 };
-function avanceHtml(a) {
-  if (!a) return '';
-  const partes = [ETIQUETA_AVANCE[a.estado] || a.estado];
-  if (a.proveedor) partes.push(`a ${a.proveedor}`);
-  if (a.valor) partes.push(`por ${pesos(a.valor)}`);
-  const docs = (a.documentos || []).slice(0, 3).map((d) => (d.url
-    ? `<a href="${esc(d.url)}" target="_blank" rel="noopener" title="Puede pedir captcha en SECOP">${esc(d.nombre)}</a>`
-    : esc(d.nombre))).join(' · ');
-  return `<div class="avance avance-${esc(a.estado)}" title="Según ${a.fuente === 'documentos' ? 'los documentos publicados en SECOP' : 'el estado en los datos abiertos de SECOP'} (${esc(a.razon)})">
-    <b>${esc(partes.join(' '))}</b>${docs ? `<span class="docs">${docs}</span>` : ''}</div>`;
+function navegar() {
+  const ruta = location.hash.slice(1);
+  const base = ruta.split('/')[0];
+  const enTablero = base === 'proceso' || VISTAS_TABLERO.includes(base);
+  const seccion = enTablero ? 'tablero' : base in SECCIONES ? base : null;
+  if (!seccion) { location.replace('#hoy'); return; } // vuelve a entrar por hashchange
+  $$('.pestanas button').forEach((b) => b.classList.toggle('activa', b.dataset.tab === seccion));
+  $$('.tab').forEach((x) => x.classList.toggle('activa', x.id === `tab-${seccion}`));
+  if (enTablero) mostrarTablero(ruta); else SECCIONES[seccion]();
 }
-
-// ---------- tarjetas ----------
-function tarjeta(p, { modo }) {
-  const acciones = modo === 'buscar'
-    ? `<button class="btn peq primario" data-acc="seguir">Seguir</button>`
-    : `<button class="btn peq primario" data-acc="interesante">Interesante</button>
-       <button class="btn peq" data-acc="cotizando">Cotizando</button>
-       <button class="btn peq peligro" data-acc="descartado">Descartar</button>`;
-  return `
-  <article class="tarjeta${p.excluidoPor || p.avance ? ' excluida' : ''}" data-id="${esc(p.id)}">
-    <div>
-      <h3>${esc(p.nombre)}</h3>
-      ${avanceHtml(p.avance)}
-      <div class="meta">${esc(p.entidad)}${p.departamento ? ` · ${esc(p.departamento)}` : ''}${p.ciudad && p.ciudad !== p.departamento ? `, ${esc(p.ciudad)}` : ''}</div>
-      ${p.descripcion && p.descripcion !== p.nombre ? `<div class="desc">${esc(p.descripcion)}</div>` : ''}
-      <div class="datos">
-        <span>${esc(p.modalidad)}</span>
-        <span><b>${esc(pesos(p.precioBase))}</b></span>
-        ${cierreHtml(p.cierre)}
-        <span>Publicado: ${esc(fmtFecha(fechaUtc(p.publicado), false))}</span>
-        ${p.duracion ? `<span>Duración: ${esc(p.duracion)}</span>` : ''}
-        <span>Fase: ${esc(p.fase || p.estado)}</span>
-      </div>
-      <div class="chips">
-        ${(p.perfiles || []).map((x) => `<span class="chip perfil">${esc(x.nombre)}</span>`).join('')}
-        ${(p.palabras || []).map((x) => `<span class="chip">${esc(x)}</span>`).join('')}
-        ${p.excluidoPor ? `<span class="chip excl">Excluido por "${esc(p.excluidoPor)}"</span>` : ''}
-      </div>
-    </div>
-    <div class="puntaje" title="Afinidad con Geniality según los perfiles"><div class="n">${p.puntaje ?? 0}</div><div class="t">puntaje</div></div>
-    <div class="acc">
-      ${acciones}
-      ${enlaceDirectoSecop(p.url)
-    ? `<a class="btn peq" href="${esc(p.url)}" target="_blank" rel="noopener">Abrir en SECOP ↗</a>`
-    : `<a class="btn peq" href="${esc(BUSCADOR_SECOP)}" target="_blank" rel="noopener" title="SECOP aún no publica el enlace directo: busque la referencia">Buscar en SECOP ↗</a>`}
-      <span class="ayuda" style="margin:0">${esc(p.referencia || p.id)}</span>
-    </div>
-  </article>`;
-}
-
-// ---------- pestañas ----------
-function activarTab(nombre) {
-  $$('.pestanas button').forEach((b) => b.classList.toggle('activa', b.dataset.tab === nombre));
-  $$('.tab').forEach((t) => t.classList.toggle('activa', t.id === `tab-${nombre}`));
-  history.replaceState(null, '', `#${nombre}`);
-  if (nombre === 'bandeja') cargarBandeja();
-  if (nombre === 'seguimiento') cargarSeguimiento();
-  if (nombre === 'config') { pintarConfig(); cargarEjecuciones(); }
-  if (nombre === 'metricas') cargarMetricas();
-  if (nombre === 'panorama' && !$('#panorama-res').innerHTML.trim()) $('#form-panorama').requestSubmit();
-}
-$$('.pestanas button').forEach((b) => b.addEventListener('click', () => activarTab(b.dataset.tab)));
-
-// ---------- estado general ----------
-async function cargarInfo() {
-  estado.info = await api('/api/estado');
-  const c = estado.info.conteo || {};
-  $('#cnt-nuevo').textContent = c.nuevo || '';
-  const enSeg = ['interesante', 'cotizando', 'ofertado'].reduce((s, k) => s + (c[k] || 0), 0);
-  $('#cnt-seg').textContent = enSeg || '';
-}
+$$('.pestanas button').forEach((b) => b.addEventListener('click', () => { location.hash = b.dataset.tab === 'tablero' ? 'hoy' : b.dataset.tab; }));
 
 async function cargarFrescura() {
+  const el = $('#frescura');
   try {
-    const { ultimaPublicacion } = await api('/api/dataset');
-    const d = fechaUtc(ultimaPublicacion);
+    const d = fechaUtc((await api('/api/dataset')).ultimaPublicacion);
     const horas = (Date.now() - d) / 3.6e6;
-    const el = $('#frescura');
     el.textContent = `Datos abiertos al ${fmtFecha(d)}`;
-    el.classList.toggle('vieja', horas > 36);
-    el.title = `Proceso más reciente en datos.gov.co. Los datos abiertos llegan con retraso (${Math.round(horas)} h ahora): para procesos de hoy, revise también SECOP II directamente.`;
+    el.classList.toggle('vieja', horas > 48);
+    el.title = `Proceso más reciente en datos.gov.co (hace ${Math.round(horas)} h). Para procesos de hoy, revise también SECOP II directamente.`;
   } catch {
-    $('#frescura').textContent = 'Datos: sin conexión';
+    el.textContent = 'Datos: sin conexión';
   }
 }
 
-// ---------- BANDEJA ----------
-async function cargarBandeja() {
-  const cont = $('#lista-bandeja');
-  cont.innerHTML = '<div class="cargando">Cargando…</div>';
-  try {
-    const [nuevos, todos] = await Promise.all([api('/api/procesos?estado=nuevo'), api('/api/procesos')]);
-    estado.bandeja = nuevos;
-    estado.seguimiento = todos;
-    pintarKpis();
-    pintarBandeja();
-  } catch (e) {
-    cont.innerHTML = `<div class="vacio">${esc(e.message)}</div>`;
-  }
-}
-
-function pintarKpis() {
-  const todos = estado.seguimiento;
-  const activos = todos.filter((p) => ['interesante', 'cotizando'].includes(p.estadoInterno));
-  const ahora = Date.now();
-  const cierran = activos.filter((p) => { const ms = cierreMs(p) - ahora; return ms > 0 && ms < 48 * 3.6e6; }).length;
-  // Disponibles: sin adjudicación y sin fecha de cierre pasada
-  const disponibles = estado.bandeja.filter((p) => !p.avance && cierreMs(p) > Date.now());
-  const minima = disponibles.filter((p) => p.modalidad === 'Mínima cuantía').length;
-  const ult = estado.info?.ultimaEjecucion;
-  const kpi = (v, l, cls = '') => `<div class="kpi ${cls}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
-  $('#kpis').innerHTML = [
-    kpi(disponibles.length, 'Nuevas sin revisar'),
-    kpi(minima, 'De mínima cuantía (sin RUP)'),
-    kpi(activos.length, 'Interesantes / cotizando'),
-    kpi(cierran, 'Cierran en menos de 48 h', cierran ? 'alerta' : ''),
-    kpi(ult ? fmtFecha(new Date(ult.inicio)) : '—', ult ? `Última revisión (${ult.nuevos} nuevas)` : 'Aún no se ha revisado', 'texto'),
-  ].join('');
-}
-
-// ----- filtros y orden de la Bandeja (en el navegador, sobre lo ya cargado) -----
-const plegarTxt = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-const CLAVE_FILTROS = 'radar.filtrosBandeja';
-const CAMPOS_FILTRO = ['orden-bandeja', 'fb-texto', 'fb-depto', 'fb-ciudad', 'fb-modalidad', 'fb-perfil', 'fb-cierre',
-  'fb-publicado', 'fb-puntaje', 'fb-valor-min', 'fb-valor-max', 'ocultar-cerrados', 'fb-sin-valor', 'pag-tamano'];
-const valorCampo = (id) => { const el = $(`#${id}`); return el.type === 'checkbox' ? el.checked : el.value; };
-
-function guardarFiltros() {
-  try { localStorage.setItem(CLAVE_FILTROS, JSON.stringify(Object.fromEntries(CAMPOS_FILTRO.map((id) => [id, valorCampo(id)])))); } catch { /* sin almacenamiento */ }
-}
-function restaurarFiltros() {
-  let guardado = {};
-  try { guardado = JSON.parse(localStorage.getItem(CLAVE_FILTROS) || '{}'); } catch { /* nada */ }
-  for (const [id, v] of Object.entries(guardado)) {
-    const el = $(`#${id}`);
-    if (!el) continue;
-    if (el.type === 'checkbox') el.checked = Boolean(v);
-    else {
-      el.value = v;
-      // Selects que se llenan al cargar los datos: se aplica cuando existan sus opciones
-      if (el.tagName === 'SELECT' && el.value !== v) el.dataset.pendiente = v;
-    }
-  }
-}
-
-/** Opciones de un select con conteo, conservando lo elegido aunque ya no haya datos. */
-function opcionesConConteo(sel, todos, valores, etiquetaTodos) {
-  const actual = sel.dataset.pendiente ?? sel.value;
-  delete sel.dataset.pendiente;
-  const conteo = new Map();
-  for (const v of valores) if (v) conteo.set(v, (conteo.get(v) || 0) + 1);
-  if (actual && !conteo.has(actual)) conteo.set(actual, 0);
-  sel.innerHTML = `<option value="">${esc(etiquetaTodos)} (${todos})</option>`
-    + [...conteo].sort((a, b) => a[0].localeCompare(b[0], 'es')).map(([v, n]) => `<option value="${esc(v)}">${esc(v)} (${n})</option>`).join('');
-  sel.value = actual || '';
-}
-
-const visiblesBase = () => {
-  const ocultar = $('#ocultar-cerrados').checked;
-  const ahora = Date.now();
-  return estado.bandeja.filter((p) => !ocultar || (cierreMs(p) > ahora && !p.avance));
-};
-
-function pintarOpcionesBandeja() {
-  const base = visiblesBase();
-  opcionesConConteo($('#fb-depto'), base.length, base.map((p) => p.departamento || 'Sin departamento'), 'Todos');
-  const depto = $('#fb-depto').value;
-  const enDepto = depto ? base.filter((p) => (p.departamento || 'Sin departamento') === depto) : base;
-  opcionesConConteo($('#fb-ciudad'), enDepto.length, enDepto.map((p) => p.ciudad || 'Sin ciudad'), 'Todas');
-  opcionesConConteo($('#fb-modalidad'), base.length, base.map((p) => p.modalidad || 'Sin modalidad'), 'Todas');
-  opcionesConConteo($('#fb-perfil'), base.length, base.flatMap((p) => (p.perfiles || []).map((x) => x.nombre)), 'Todos');
-}
-
-function filtrarBandeja() {
-  const ahora = Date.now();
-  const texto = plegarTxt($('#fb-texto').value.trim());
-  const depto = $('#fb-depto').value;
-  const ciudad = $('#fb-ciudad').value;
-  const modalidad = $('#fb-modalidad').value;
-  const perfil = $('#fb-perfil').value;
-  const cierre = $('#fb-cierre').value;
-  const dias = Number($('#fb-publicado').value) || 0;
-  const puntaje = Number($('#fb-puntaje').value) || 0;
-  const vMin = Number($('#fb-valor-min').value) || 0;
-  const vMax = Number($('#fb-valor-max').value) || 0;
-  const sinValor = $('#fb-sin-valor').checked;
-  const horasCierre = { '48h': 48, '7d': 168, '15d': 360 }[cierre];
-
-  return visiblesBase().filter((p) => {
-    if (texto && !plegarTxt(`${p.nombre} ${p.entidad} ${p.descripcion} ${p.referencia}`).includes(texto)) return false;
-    if (depto && (p.departamento || 'Sin departamento') !== depto) return false;
-    if (ciudad && (p.ciudad || 'Sin ciudad') !== ciudad) return false;
-    if (modalidad && (p.modalidad || 'Sin modalidad') !== modalidad) return false;
-    if (perfil && !(p.perfiles || []).some((x) => x.nombre === perfil)) return false;
-    if ((p.puntaje || 0) < puntaje) return false;
-    if (vMin || vMax) {
-      if (!p.precioBase) { if (!sinValor) return false; } else if ((vMin && p.precioBase < vMin) || (vMax && p.precioBase > vMax)) return false;
-    }
-    const c = cierreMs(p);
-    if (cierre === 'con' && c === Infinity) return false;
-    if (cierre === 'sin' && c !== Infinity) return false;
-    if (horasCierre && !(c > ahora && c - ahora <= horasCierre * 3.6e6)) return false;
-    if (dias && (fechaUtc(p.publicado)?.getTime() || 0) < ahora - dias * 86_400_000) return false;
-    return true;
-  });
-}
-
-function ordenarBandeja(lista) {
-  const orden = $('#orden-bandeja').value;
-  const ahora = Date.now();
-  const pub = (p) => String(p.publicado || '');
-  // Para ordenar por cierre: primero los que no han cerrado, luego los cerrados y al final los sin fecha.
-  const grupoCierre = (p) => { const c = cierreMs(p); return c === Infinity ? 2 : c < ahora ? 1 : 0; };
-  const cmp = {
-    puntaje: (a, b) => (b.puntaje || 0) - (a.puntaje || 0),
-    cierre: (a, b) => grupoCierre(a) - grupoCierre(b) || cierreMs(a) - cierreMs(b),
-    'cierre-desc': (a, b) => grupoCierre(a) - grupoCierre(b) || cierreMs(b) - cierreMs(a),
-    publicado: (a, b) => pub(b).localeCompare(pub(a)),
-    'publicado-asc': (a, b) => pub(a).localeCompare(pub(b)),
-    'valor-desc': (a, b) => (b.precioBase || 0) - (a.precioBase || 0),
-    'valor-asc': (a, b) => (a.precioBase || Infinity) - (b.precioBase || Infinity),
-    entidad: (a, b) => String(a.entidad).localeCompare(String(b.entidad), 'es'),
-    ubicacion: (a, b) => String(a.departamento).localeCompare(String(b.departamento), 'es') || String(a.ciudad).localeCompare(String(b.ciudad), 'es'),
-  }[orden] || ((a, b) => (b.puntaje || 0) - (a.puntaje || 0));
-  // Desempate: mayor puntaje y luego más reciente
-  return lista.sort((a, b) => cmp(a, b) || (b.puntaje || 0) - (a.puntaje || 0) || pub(b).localeCompare(pub(a)));
-}
-
-// Paginación (en el navegador): la página se reinicia al cambiar filtros u orden.
-let paginaBandeja = 1;
-const tamanoPagina = () => Number($('#pag-tamano').value) || 20;
-
-/** Números de página con "…": 1 … 4 5 [6] 7 8 … 20 */
-function numerosPagina(actual, total) {
-  const ver = new Set([1, total, actual - 2, actual - 1, actual, actual + 1, actual + 2].filter((n) => n >= 1 && n <= total));
-  const nums = [...ver].sort((a, b) => a - b);
-  const salida = [];
-  nums.forEach((n, i) => {
-    if (i && n - nums[i - 1] > 1) salida.push(n - nums[i - 1] === 2 ? n - 1 : '…');
-    salida.push(n);
-  });
-  return salida;
-}
-
-function pintarPaginacion(totalItems) {
-  const nav = $('#pag-bandeja');
-  const paginas = Math.max(1, Math.ceil(totalItems / tamanoPagina()));
-  nav.hidden = totalItems <= 10; // con pocos no hace falta (el selector sigue disponible desde 11)
-  if (nav.hidden) return;
-  const desde = (paginaBandeja - 1) * tamanoPagina() + 1;
-  const hasta = Math.min(totalItems, paginaBandeja * tamanoPagina());
-  $('#pag-info').textContent = `${desde}–${hasta} de ${totalItems}`;
-  const boton = (pag, texto, { actual = false, deshabilitado = false, etiqueta = '' } = {}) => `<button type="button" class="btn peq${actual ? ' primario' : ''}" data-pagina="${pag}" ${deshabilitado ? 'disabled' : ''} ${actual ? 'aria-current="page"' : ''} ${etiqueta ? `aria-label="${etiqueta}"` : ''}>${texto}</button>`;
-  $('#pag-botones').innerHTML = paginas <= 1 ? '' : [
-    boton(paginaBandeja - 1, '‹ Anterior', { deshabilitado: paginaBandeja === 1, etiqueta: 'Página anterior' }),
-    ...numerosPagina(paginaBandeja, paginas).map((n) => (n === '…' ? '<span class="pag-puntos">…</span>' : boton(n, n, { actual: n === paginaBandeja, etiqueta: `Página ${n}` }))),
-    boton(paginaBandeja + 1, 'Siguiente ›', { deshabilitado: paginaBandeja === paginas, etiqueta: 'Página siguiente' }),
-  ].join('');
-}
-
-/** reiniciar: volver a la página 1 (filtros u orden nuevos). Con false se conserva la página. */
-function pintarBandeja(reiniciar = true) {
-  pintarOpcionesBandeja();
-  const lista = ordenarBandeja(filtrarBandeja());
-  estado.bandejaVisible = lista;
-  const total = estado.bandeja.length;
-  const valor = lista.reduce((s, p) => s + (p.precioBase || 0), 0);
-  $('#fb-resumen').innerHTML = total
-    ? `<b>${lista.length}</b> de ${total} cumplen los filtros${valor ? ` · ${esc(pesos(valor))} en total` : ''}`
-    : '';
-  $('#fb-descartar').disabled = !lista.length;
-  $('#fb-descartar').textContent = lista.length ? `Descartar los ${lista.length} filtrados` : 'Descartar los filtrados';
-  guardarFiltros();
-
-  const paginas = Math.max(1, Math.ceil(lista.length / tamanoPagina()));
-  if (reiniciar !== false) paginaBandeja = 1; // también cuando llega un evento (change)
-  paginaBandeja = Math.min(Math.max(1, paginaBandeja), paginas);
-  const pagina = lista.slice((paginaBandeja - 1) * tamanoPagina(), paginaBandeja * tamanoPagina());
-
-  $('#lista-bandeja').innerHTML = pagina.length
-    ? pagina.map((p) => tarjeta(p, { modo: 'bandeja' })).join('')
-    : total
-      ? '<div class="vacio">Ninguna oportunidad cumple estos filtros.<br><button class="btn peq" type="button" data-limpiar>Limpiar filtros</button></div>'
-      : '<div class="vacio">No hay oportunidades nuevas sin revisar.<br>Use <b>Revisar SECOP ahora</b> o espere la alerta diaria.</div>';
-  pintarPaginacion(lista.length);
-}
-
-$('#pag-botones').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-pagina]');
-  if (!b || b.disabled) return;
-  paginaBandeja = Number(b.dataset.pagina);
-  pintarBandeja(false);
-  $('#lista-bandeja').scrollIntoView({ behavior: 'smooth', block: 'start' });
-});
-$('#pag-tamano').addEventListener('change', () => pintarBandeja(true));
-
-function limpiarFiltrosBandeja() {
-  for (const id of CAMPOS_FILTRO) {
-    const el = $(`#${id}`);
-    if (id === 'orden-bandeja' || id === 'pag-tamano') continue;
-    if (el.type === 'checkbox') el.checked = id === 'ocultar-cerrados';
-    else el.value = '';
-  }
-  pintarBandeja();
-}
-
-restaurarFiltros();
-let esperaTexto;
-$('#filtros-bandeja').addEventListener('input', (e) => {
-  if (e.target.type === 'search' || e.target.type === 'number') {
-    clearTimeout(esperaTexto);
-    esperaTexto = setTimeout(pintarBandeja, 200);
-  }
-});
-$('#filtros-bandeja').addEventListener('change', (e) => {
-  if (e.target.id === 'fb-depto') $('#fb-ciudad').value = '';
-  pintarBandeja();
-});
-$('#orden-bandeja').addEventListener('change', pintarBandeja);
-$('#fb-limpiar').addEventListener('click', limpiarFiltrosBandeja);
-
-$('#fb-descartar').addEventListener('click', async () => {
-  const ids = (estado.bandejaVisible || []).map((p) => p.id);
-  if (!ids.length) return;
-  if (!confirm(`¿Marcar como descartadas las ${ids.length} oportunidades que cumplen los filtros (todas las páginas)?\n\nSalen de la Bandeja; se pueden recuperar desde Seguimiento → Descartado.`)) return;
-  const b = $('#fb-descartar');
-  b.disabled = true;
-  try {
-    const r = await api('/api/procesos/lote', { method: 'POST', body: { ids, estadoInterno: 'descartado' } });
-    const hechos = new Set(r.actualizados);
-    estado.bandeja = estado.bandeja.filter((p) => !hechos.has(p.id));
-    pintarBandeja();
-    toast(`${hechos.size} descartadas${r.errores ? ` · ${r.errores} no se pudieron cambiar` : ''}`, Boolean(r.errores));
-    await cargarInfo();
-    pintarKpis();
-  } catch (err) {
-    toast(err.message, true);
-  } finally {
-    b.disabled = false;
-  }
-});
-
-$('#lista-bandeja').addEventListener('click', async (e) => {
-  if (e.target.closest('[data-limpiar]')) { limpiarFiltrosBandeja(); return; }
-  const b = e.target.closest('button[data-acc]');
-  if (!b) return;
-  const id = b.closest('.tarjeta').dataset.id;
-  b.disabled = true;
-  try {
-    await api(`/api/procesos/${encodeURIComponent(id)}`, { method: 'PATCH', body: { estadoInterno: b.dataset.acc } });
-    estado.bandeja = estado.bandeja.filter((p) => p.id !== id);
-    pintarBandeja(false);
-    toast(`Marcado como ${ETIQUETA_ESTADO[b.dataset.acc].toLowerCase()}`);
-    await cargarInfo();
-    estado.seguimiento = await api('/api/procesos');
-    pintarKpis();
-  } catch (err) {
-    b.disabled = false;
-    toast(err.message, true);
-  }
-});
-
-// ---------- revisar ahora ----------
+// ---------- revisar ahora (corre en el servidor cerca de un minuto) ----------
 $('#btn-ejecutar').addEventListener('click', async () => {
   const b = $('#btn-ejecutar');
   b.disabled = true;
   b.textContent = 'Revisando SECOP…';
   try {
-    const r = await api('/api/alertas/ejecutar', { method: 'POST', body: { enviar: true } });
-    toast(`${r.nuevos} oportunidades nuevas de ${r.encontrados} relevantes${r.descartadosPorAvance ? ` · ${r.descartadosPorAvance} omitidas por ya estar adjudicadas o en evaluación` : ''}${r.archivados ? ` · ${r.archivados} de la Bandeja archivadas como vencidas` : ''}${r.enviado ? ` · enviado por ${r.enviado}` : ''}${r.error ? ` · ${r.error}` : ''}`, Boolean(r.error));
-    await cargarInfo();
-    activarTab('bandeja');
+    let r = await api('/api/consulta', { method: 'POST' });
+    while (r.enCurso) {
+      await new Promise((listo) => { setTimeout(listo, 3000); });
+      r = await api('/api/consulta');
+    }
+    if (r.error) throw new Error(`La consulta falló: ${r.error}`);
+    const c = r.resultado;
+    toast(`${c.nuevos} nuevos · ${c.encontrados} abiertos en nuestras líneas, de ${c.consultados.toLocaleString('es-CO')} revisados${c.error ? ` · ${c.error}` : ''}`, Boolean(c.error));
+    if (location.hash === '#hoy') navegar(); else location.hash = 'hoy';
+    cargarFrescura();
   } catch (e) {
     toast(e.message, true);
   } finally {
@@ -433,12 +72,11 @@ $('#btn-ejecutar').addEventListener('click', async () => {
 
 // ---------- BUSCAR ----------
 function pintarFiltrosBusqueda() {
-  const a = estado.ajustes;
-  $('#b-perfiles').innerHTML = a.perfiles.filter((p) => p.activo).map((p) => `
+  $('#b-lineas').innerHTML = estado.ajustes.vigilancia.lineas.filter((p) => p.activo).map((p) => `
     <label><input type="checkbox" value="${esc(p.id)}" checked> ${esc(p.nombre)}</label>`).join('');
   $('#b-depto').innerHTML = '<option value="">Todo el país</option>'
     + DEPARTAMENTOS.map((d) => `<option>${esc(d)}</option>`).join('');
-  $('#b-modalidad').innerHTML = '<option value="">Las de la configuración</option>'
+  $('#b-modalidad').innerHTML = '<option value="">Todas</option>'
     + estado.info.modalidades.map((m) => `<option>${esc(m)}</option>`).join('');
 }
 
@@ -452,24 +90,22 @@ $('#form-buscar').addEventListener('submit', async (e) => {
     valorMax: Number($('#b-valor-max').value) || undefined,
     departamentos: $('#b-depto').value ? [$('#b-depto').value] : undefined,
     modalidades: $('#b-modalidad').value ? [$('#b-modalidad').value] : undefined,
-    perfilesIds: $$('#b-perfiles input:checked').map((i) => i.value),
+    lineasIds: $$('#b-lineas input:checked').map((i) => i.value),
     soloAbiertos: $('#b-abiertos').checked,
-    incluirExcluidos: $('#b-excluidos').checked,
+    incluirFuera: $('#b-fuera').checked,
   };
-  if (!cuerpo.texto.trim() && !cuerpo.perfilesIds.length) { toast('Elija al menos un perfil o escriba una búsqueda', true); return; }
+  if (!cuerpo.texto.trim() && !cuerpo.lineasIds.length) { toast('Elija al menos una línea o escriba una búsqueda', true); return; }
   boton.disabled = true;
   $('#estado-buscar').textContent = 'Consultando datos abiertos de SECOP II… (puede tardar unos segundos)';
   $('#lista-buscar').innerHTML = '';
   try {
     const t0 = performance.now();
     const r = await api('/api/buscar', { method: 'POST', body: cuerpo });
-    estado.busqueda = r.resultados;
-    $('#estado-buscar').innerHTML = `<b>${r.resultados.length}</b> procesos relevantes (de ${r.consultados} revisados) en ${((performance.now() - t0) / 1000).toFixed(1)} s.`
-      + (r.descartadosPorAvance ? ` Se ocultaron <b>${r.descartadosPorAvance}</b> que SECOP aún muestra como publicados pero ya tienen adjudicación, evaluación o cancelación (desmarque "Solo procesos abiertos" para verlos).` : '')
-      + (r.avisoAvance ? ` <b>${esc(r.avisoAvance)}</b>` : '')
+    $('#estado-buscar').innerHTML = `<b>${r.resultados.length}</b> procesos (de ${r.consultados} revisados) en ${((performance.now() - t0) / 1000).toFixed(1)} s.`
+      + (r.ocultos ? ` Se ocultaron <b>${r.ocultos}</b> que no pasan los filtros: sin fecha de cierre, ya cerrados, por debajo del valor mínimo o con una palabra de exclusión.` : '')
       + (r.truncado ? ' <b>Hay más resultados de los que se muestran:</b> reduzca el rango de días o agregue filtros.' : '');
     $('#lista-buscar').innerHTML = r.resultados.length
-      ? r.resultados.slice(0, 300).map((p) => tarjeta(p, { modo: 'buscar' })).join('')
+      ? r.resultados.slice(0, 300).map((p) => ficha(p, { modo: 'buscar' })).join('')
       : '<div class="vacio">Sin resultados con esos filtros.</div>';
   } catch (err) {
     $('#estado-buscar').textContent = '';
@@ -479,87 +115,68 @@ $('#form-buscar').addEventListener('submit', async (e) => {
   }
 });
 
-$('#lista-buscar').addEventListener('click', async (e) => {
-  const b = e.target.closest('button[data-acc="seguir"]');
-  if (!b) return;
-  const id = b.closest('.tarjeta').dataset.id;
-  const p = estado.busqueda.find((x) => x.id === id);
-  b.disabled = true;
+activarTooltip($('#lista-buscar'));
+
+/** Trae un proceso al tablero en estado Revisar. */
+async function traer(boton, id) {
+  boton.disabled = true;
   try {
-    await api('/api/procesos', { method: 'POST', body: { ...p, estadoInterno: 'interesante' } });
-    b.textContent = 'En seguimiento ✓';
-    cargarInfo();
+    await api('/api/procesos', { method: 'POST', body: { id } });
+    boton.textContent = 'En el tablero ✓';
+    toast('Quedó en el tablero, en estado Revisar');
   } catch (err) {
-    b.disabled = false;
+    boton.disabled = false;
     toast(err.message, true);
   }
+}
+$('#lista-buscar').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-acc="traer"]');
+  if (b) traer(b, b.closest('.ficha').dataset.id);
 });
 
-// ---------- SEGUIMIENTO ----------
-function pintarFiltroSeg() {
-  $('#filtro-seg').innerHTML = '<option value="">En seguimiento (todos)</option>'
-    + estado.info.estados.map((s) => `<option value="${s}">${ETIQUETA_ESTADO[s]}</option>`).join('');
-}
-
-/** Último cambio de estado (el historial completo queda en el título al pasar el mouse). */
-function ultimoCambio(p) {
-  const h = p.historial || [];
-  if (!h.length) return '';
-  const linea = (c) => `${fmtFecha(new Date(c.fecha))}: ${c.de ? `${ETIQUETA_ESTADO[c.de] || c.de} → ` : ''}${ETIQUETA_ESTADO[c.a] || c.a} (${c.por}${c.motivo ? `: ${c.motivo}` : ""})`;
-  const u = h[h.length - 1];
-  return `<div class="historial" title="${esc(h.map(linea).join('\n'))}">${esc(linea(u))}${h.length > 1 ? ` · ${h.length} cambios` : ''}</div>`;
-}
-
-async function cargarSeguimiento() {
-  const tb = $('#tabla-seg tbody');
-  tb.innerHTML = '<tr><td colspan="6" class="cargando">Cargando…</td></tr>';
+// ---------- FUERA DE FILTROS ----------
+const MAX_FUERA = 300;
+let fuera = [];
+/** El motivo sin el detalle entre comillas, para agrupar. */
+const tipoMotivo = (m) => m.replace(/ «.*$/, '');
+async function cargarFuera() {
+  const dia = $('#x-dia');
+  if (!dia.value) dia.value = (await api('/api/dataset').catch(() => ({}))).ultimaPublicacion?.slice(0, 10) || new Date().toLocaleDateString('en-CA');
+  $('#tabla-fuera tbody').innerHTML = '<tr><td colspan="6" class="cargando">Cargando…</td></tr>';
   try {
-    const f = $('#filtro-seg').value;
-    let lista = await api(`/api/procesos${f ? `?estado=${f}` : ''}`);
-    if (!f) lista = lista.filter((p) => p.estadoInterno !== 'nuevo');
-    lista.sort((a, b) => cierreMs(a) - cierreMs(b));
-    tb.innerHTML = lista.length ? lista.map((p) => `
-      <tr data-id="${esc(p.id)}">
-        <td><a href="${esc(enlaceSecop(p))}" target="_blank" rel="noopener">${esc(p.nombre.slice(0, 140))}</a>
-          <div class="ayuda" style="margin:.2rem 0 0">${esc(p.entidad)}</div>
-          ${avanceHtml(p.avance)}
-          ${ultimoCambio(p)}</td>
-        <td>${esc(p.modalidad)}<br><b>${esc(pesos(p.precioBase))}</b></td>
-        <td>${cierreHtml(p.cierre)}</td>
-        <td><select data-campo="estadoInterno">${estado.info.estados.map((s) => `<option value="${s}" ${s === p.estadoInterno ? 'selected' : ''}>${ETIQUETA_ESTADO[s]}</option>`).join('')}</select></td>
-        <td><input data-campo="responsable" value="${esc(p.responsable)}" placeholder="¿Quién?"></td>
-        <td><textarea data-campo="notas" rows="2" placeholder="Requisitos, RUP, contacto…">${esc(p.notas)}</textarea></td>
-      </tr>`).join('')
-      : '<tr><td colspan="6"><div class="vacio">Nada en seguimiento todavía. Marque procesos como interesantes desde la Bandeja o Buscar.</div></td></tr>';
-  } catch (e) {
-    tb.innerHTML = `<tr><td colspan="6">${esc(e.message)}</td></tr>`;
-  }
-}
-$('#filtro-seg').addEventListener('change', cargarSeguimiento);
-
-$('#tabla-seg').addEventListener('change', async (e) => {
-  const campo = e.target.dataset.campo;
-  if (!campo) return;
-  const id = e.target.closest('tr').dataset.id;
-  try {
-    await api(`/api/procesos/${encodeURIComponent(id)}`, { method: 'PATCH', body: { [campo]: e.target.value } });
-    toast('Guardado');
-    cargarInfo();
+    fuera = await api(`/api/fuera?dia=${dia.value}`);
+    pintarFuera();
   } catch (err) {
-    toast(err.message, true);
+    $('#tabla-fuera tbody').innerHTML = `<tr><td colspan="6">${esc(err.message)}</td></tr>`;
   }
+}
+function pintarFuera() {
+  const nombre = (id) => estado.ajustes.vigilancia.lineas.find((l) => l.id === id)?.nombre || id;
+  opcionesConConteo($('#x-motivo'), fuera.length, fuera.map((p) => [tipoMotivo(p.motivo), tipoMotivo(p.motivo)]), 'Todos');
+  opcionesConConteo($('#x-linea'), fuera.length, fuera.flatMap((p) => p.lineas.map((id) => [id, nombre(id)])), 'Todas');
+  const [motivo, linea, texto] = [$('#x-motivo').value, $('#x-linea').value, plegar($('#x-texto').value.trim())];
+  const lista = fuera.filter((p) => (!motivo || tipoMotivo(p.motivo) === motivo) && (!linea || p.lineas.includes(linea))
+    && (!texto || plegar(`${p.nombre} ${p.entidad}`).includes(texto))).sort((a, b) => (b.valor || 0) - (a.valor || 0));
+  $('#x-resumen').textContent = lista.length ? `${lista.length} de ${fuera.length}${lista.length > MAX_FUERA ? `. Se muestran los ${MAX_FUERA} de mayor valor.` : ''}` : '';
+  $('#tabla-fuera tbody').innerHTML = lista.slice(0, MAX_FUERA).map((p) => `
+    <tr data-id="${esc(p.id)}">
+      <td><b>${esc(p.nombre)}</b><div class="ayuda" style="margin:.2rem 0 0">${esc(p.entidad)}${p.departamento ? ` · ${esc(p.departamento)}` : ''}</div></td>
+      <td><div class="chips" style="margin:0">${p.lineas.map(chipLinea).join('')}</div></td>
+      <td>${esc(p.modalidad)}<br><b>${esc(pesos(p.valor))}</b></td>
+      <td>${p.cierre ? esc(fmtFecha(`${p.cierre}-05:00`)) : '—'}</td>
+      <td>${esc(p.motivo)}</td>
+      <td><div class="enlaces">${enlaceSecopHtml(p)}<button type="button" class="btn peq" data-acc="traer">Traer al tablero</button></div></td>
+    </tr>`).join('') || '<tr><td colspan="6"><div class="vacio">No hay procesos guardados para ese día con estos filtros.</div></td></tr>';
+}
+$('#x-dia').addEventListener('change', cargarFuera);
+for (const id of ['#x-motivo', '#x-linea']) $(id).addEventListener('change', pintarFuera);
+$('#x-texto').addEventListener('input', pintarFuera);
+$('#tabla-fuera').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-acc="traer"]');
+  if (b) traer(b, b.closest('tr').dataset.id);
 });
 
 // ---------- PANORAMA ----------
-const tooltip = $('#tooltip');
-function mostrarTooltip(e, html) {
-  tooltip.innerHTML = html;
-  tooltip.hidden = false;
-  const x = Math.min(e.clientX + 14, window.innerWidth - tooltip.offsetWidth - 8);
-  tooltip.style.left = `${x}px`;
-  tooltip.style.top = `${e.clientY + 14}px`;
-}
-
 function graficoBarras(titulo, filas, etiqueta, total, encabezado) {
   if (!filas.length) return `<div class="panel"><h2>${esc(titulo)}</h2><p class="ayuda">Sin datos en este periodo.</p></div>`;
   const max = Math.max(...filas.map((f) => f.n), 1);
@@ -618,13 +235,7 @@ $('#form-panorama').addEventListener('submit', async (e) => {
   }
 });
 
-for (const id of ['#panorama-res', '#metricas-res']) {
-  $(id).addEventListener('mousemove', (e) => {
-    const f = e.target.closest('[data-tip]');
-    if (f) mostrarTooltip(e, f.dataset.tip); else tooltip.hidden = true;
-  });
-  $(id).addEventListener('mouseleave', () => { tooltip.hidden = true; });
-}
+for (const id of ['#panorama-res', '#metricas-res']) activarTooltip($(id));
 
 // ---------- MÉTRICAS ----------
 /** Columnas por día (una sola serie). */
@@ -662,20 +273,21 @@ async function cargarMetricas() {
     const totalEmbudo = embudo.reduce((s, f) => s + f.n, 0);
     res.innerHTML = `
       <div class="kpis">
-        ${kpi(t.nuevos.toLocaleString('es-CO'), 'Oportunidades nuevas detectadas')}
-        ${kpi(t.valorNuevos ? pesos(t.valorNuevos) : '—', 'Valor base de esas oportunidades')}
-        ${kpi(t.mensajes.toLocaleString('es-CO'), 'Mensajes de WhatsApp enviados')}
+        ${kpi(t.nuevos.toLocaleString('es-CO'), 'Procesos nuevos detectados')}
+        ${kpi(t.valorNuevos ? pesos(t.valorNuevos) : '—', 'Valor base de esos procesos')}
+        ${kpi(t.mensajes.toLocaleString('es-CO'), 'Correos y mensajes enviados')}
         ${kpi(t.tasaExito === null ? '—' : `${Math.round(t.tasaExito * 100)} %`, 'Ganados sobre cerrados (ganados + perdidos)')}
-        ${kpi(`${t.ejecuciones}${t.ejecucionesConError ? ` <small>(${t.ejecucionesConError} con avisos)</small>` : ''}`, 'Revisiones de SECOP')}
+        ${kpi(`${t.ejecuciones}${t.ejecucionesConError ? ` <small>(${t.ejecucionesConError} con avisos)</small>` : ''}`, 'Consultas a SECOP')}
       </div>
-      ${graficoDiario('Oportunidades nuevas por día', m.serie, 'nuevos', 'oportunidades nuevas')}
+      ${graficoDiario('Procesos nuevos por día', m.serie, 'nuevos', 'procesos nuevos')}
       <div class="graficos">
         ${graficoBarras('Embudo comercial (todos los procesos guardados)', embudo, 'estado', totalEmbudo, 'Estado')}
-        ${graficoBarras('Nuevas por perfil', m.porPerfil, 'nombre', t.nuevos, 'Perfil')}
-        ${graficoBarras('Nuevas por modalidad', m.porModalidad, 'nombre', t.nuevos, 'Modalidad')}
-        ${graficoDiario('Mensajes de WhatsApp por día', m.serie, 'mensajes', 'mensajes')}
+        ${graficoBarras('Nuevos por línea', m.porLinea, 'nombre', t.nuevos, 'Línea')}
+        ${graficoBarras('Descartados por motivo', m.porMotivo, 'nombre', m.porMotivo.reduce((s, f) => s + f.n, 0), 'Motivo')}
+        ${graficoBarras('Nuevos por modalidad', m.porModalidad, 'nombre', t.nuevos, 'Modalidad')}
+        ${graficoDiario('Correos y mensajes por día', m.serie, 'mensajes', 'envíos')}
       </div>
-      <p class="ayuda">Una oportunidad puede encajar en varios perfiles, así que la suma por perfil puede ser mayor que el total. El valor del embudo es la suma del precio base de SECOP.</p>`;
+      <p class="ayuda">Un proceso puede caer en varias líneas, así que la suma por línea puede ser mayor que el total. Los motivos de descarte muestran qué palabras o códigos conviene afinar. El valor del embudo es la suma del precio base de SECOP.</p>`;
   } catch (err) {
     res.innerHTML = `<div class="vacio">${esc(err.message)}</div>`;
   }
@@ -683,47 +295,57 @@ async function cargarMetricas() {
 $('#m-dias').addEventListener('change', cargarMetricas);
 
 // ---------- CONFIGURACIÓN ----------
-const lineas = (txt) => txt.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+const separar = (txt) => txt.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
 
-function editorPerfil(p) {
+function editorLinea(l) {
+  const campo = (clave, titulo, valor, ejemplo) => `<div class="campo palabras"><label>${titulo}<textarea data-f="${clave}" rows="2" placeholder="${ejemplo}">${esc(valor.join(', '))}</textarea></label></div>`;
   return `
-  <div class="perfil-ed" data-id="${esc(p.id)}">
-    <div class="campo"><label>Nombre</label><input data-f="nombre" value="${esc(p.nombre)}"></div>
-    <div class="campo"><label>Peso</label><input data-f="peso" type="number" min="1" max="10" value="${p.peso}"></div>
-    <label class="check"><input data-f="activo" type="checkbox" ${p.activo ? 'checked' : ''}> Activo</label>
+  <div class="linea-ed" data-id="${esc(l.id)}">
+    <input data-f="color" type="color" value="${esc(l.color)}" aria-label="Color de la etiqueta">
+    <div class="campo"><label>Nombre<input data-f="nombre" value="${esc(l.nombre)}"></label></div>
+    <div class="campo"><label>Peso (0 a 10)<input data-f="peso" type="number" min="0" max="10" step="1" value="${l.peso}"></label></div>
+    <label class="check"><input data-f="activo" type="checkbox" ${l.activo ? 'checked' : ''}> Activa</label>
     <button type="button" class="btn peq peligro" data-acc="quitar">Quitar</button>
-    <div class="campo palabras"><label>Palabras clave (una por línea o separadas por comas)</label>
-      <textarea data-f="palabras" rows="3">${esc(p.palabras.join(', '))}</textarea></div>
+    ${campo('palabras', 'Palabras clave', l.palabras, 'separadas por comas')}
+    ${campo('codigos', 'Códigos UNSPSC', l.codigos, '85101500, 85101600')}
+    ${campo('exclusiones', 'Excluir si dice', l.exclusiones, 'separadas por comas')}
   </div>`;
 }
 
+// Campo del formulario → ruta en la configuración de vigilancia
+const NUMEROS = {
+  'c-p-dias': 'pesos.dias', 'c-p-competencia': 'pesos.competencia', 'c-p-valor': 'pesos.valor', 'c-p-linea': 'pesos.linea',
+  'c-valor-min': 'valorMinimo', 'c-valor-max': 'valorMaximo', 'c-plazo-max': 'plazoMaximoDias', 'c-competencia-max': 'competenciaMaxima',
+  'c-corto': 'plazoCortoDias', 'c-por-cerrar': 'porCerrarDias', 'c-pronto': 'cierranProntoHoras', 'c-bono': 'bonoDepartamento',
+  'c-dias-atras': 'consulta.diasAtras', 'c-destacados': 'aviso.destacados',
+  'c-hora-puntaje': 'cadaHora.puntaje', 'c-hora-desde': 'cadaHora.desde', 'c-hora-hasta': 'cadaHora.hasta',
+};
+const TEXTOS = { 'c-hora-consulta': 'consulta.hora', 'c-hora': 'aviso.hora', 'c-tecnico': 'aviso.responsableTecnico' };
+const CASILLAS = { 'c-activo': 'aviso.activo', 'c-whatsapp': 'aviso.whatsapp', 'c-hora-activa': 'cadaHora.activa' };
+const leerRuta = (o, ruta) => ruta.split('.').reduce((x, k) => x[k], o);
+const ponerRuta = (o, ruta, v) => { const [a, b] = ruta.split('.'); if (b) (o[a] ??= {})[b] = v; else o[a] = v; };
+
 function pintarConfig() {
-  const a = estado.ajustes;
-  const al = a.alerta;
-  $('#c-activa').checked = al.activa;
-  $('#c-hora').value = al.hora;
-  $('#c-dias').innerHTML = DIAS_SEMANA.map((d, i) => `<label><input type="checkbox" value="${i}" ${al.dias.includes(i) ? 'checked' : ''}> ${d}</label>`).join('');
-  $('#c-dias-atras').value = al.diasAtras;
-  $('#c-puntaje').value = al.puntajeMinimo;
-  $('#c-valor').value = al.valorMinimo || 0;
+  const { vigilancia: g, alerta: al } = estado.ajustes;
+  for (const [id, ruta] of Object.entries({ ...NUMEROS, ...TEXTOS })) $(`#${id}`).value = leerRuta(g, ruta);
+  for (const [id, ruta] of Object.entries(CASILLAS)) $(`#${id}`).checked = leerRuta(g, ruta);
+  $('#c-correos').value = g.aviso.correos.join(', ');
+  $('#c-dias').innerHTML = DIAS_SEMANA.map((d, i) => `<label><input type="checkbox" value="${i}" ${g.aviso.dias.includes(i) ? 'checked' : ''}> ${d}</label>`).join('');
+  $('#lineas').innerHTML = g.lineas.map(editorLinea).join('');
+  $('#c-deptos').innerHTML = DEPARTAMENTOS.map((d) => `<label><input type="checkbox" value="${esc(d)}" ${g.departamentosPreferidos.includes(d) ? 'checked' : ''}> ${esc(d)}</label>`).join('');
+  const falta = !estado.info.correo ? 'El correo no está configurado en este servidor (faltan las variables AWS_… de Amazon SES): el aviso diario no saldrá por correo.'
+    : !g.aviso.correos.length ? 'Aún no hay destinatarios: escriba al menos un correo para que el aviso diario salga.' : '';
+  $('#aviso-correo').textContent = falta;
+  $('#aviso-correo').hidden = !falta;
+
   $('#c-telefonos').value = (al.telefonos || []).join(', ');
   $(`input[name="c-canal"][value="${al.canal === 'web' ? 'web' : 'meta'}"]`).checked = true;
   $('#c-plantilla').value = al.plantilla || '';
   $('#c-idioma').value = al.idioma || 'es';
   $('#c-max').value = al.maxMensajes || 10;
   $('#c-max-web').value = al.maxProcesosWeb || 15;
-  estado.gruposMarcados = new Map((al.grupos || []).map((g) => [g.id, g.nombre]));
+  estado.gruposMarcados = new Map((al.grupos || []).map((x) => [x.id, x.nombre]));
   pintarGrupos();
-  $('#c-cierres').checked = al.avisarCierres;
-  $('#c-hora-activa').checked = Boolean(al.cadaHoraActiva);
-  $('#c-hora-puntaje').value = al.cadaHoraPuntaje ?? 15;
-  $('#c-hora-desde').value = al.cadaHoraDesde ?? 7;
-  $('#c-hora-hasta').value = al.cadaHoraHasta ?? 19;
-  $('#perfiles').innerHTML = a.perfiles.map(editorPerfil).join('');
-  $('#c-exclusiones').value = a.exclusiones.join(', ');
-  $('#c-modalidades').innerHTML = estado.info.modalidades.map((m) => `<label><input type="checkbox" value="${esc(m)}" ${a.modalidades.includes(m) ? 'checked' : ''}> ${esc(m)}</label>`).join('');
-  $('#c-deptos').innerHTML = DEPARTAMENTOS.map((d) => `<label><input type="checkbox" value="${esc(d)}" ${a.departamentos.includes(d) ? 'checked' : ''}> ${esc(d)}</label>`).join('');
-
   mostrarCanal();
   refrescarWeb();
 }
@@ -737,7 +359,7 @@ function mostrarCanal() {
   const wa = estado.info.whatsapp || {};
   let aviso = '';
   if (canal === 'meta' && !wa.meta) {
-    aviso = 'La API oficial no está configurada en este servidor (<code>WHATSAPP_PHONE_NUMBER_ID</code> y <code>WHATSAPP_ACCESS_TOKEN</code>). Mientras tanto, la alerta solo guarda lo nuevo en la Bandeja.';
+    aviso = 'La API oficial no está configurada en este servidor (<code>WHATSAPP_PHONE_NUMBER_ID</code> y <code>WHATSAPP_ACCESS_TOKEN</code>). Mientras tanto, el aviso solo sale por correo.';
   } else if (canal === 'web' && !wa.web?.habilitado) {
     aviso = 'WhatsApp Web está deshabilitado en este servidor (<code>WHATSAPP_WEB_ENABLED=true</code> solo en producción). Vincule el número desde la app de producción.';
   }
@@ -825,79 +447,99 @@ $('#wa-grupos-cargar').addEventListener('click', async (e) => {
   }
 });
 
-$('#btn-add-perfil').addEventListener('click', () => {
-  $('#perfiles').insertAdjacentHTML('beforeend', editorPerfil({ id: `p${Date.now()}`, nombre: 'Nuevo perfil', peso: 3, activo: true, palabras: [] }));
+$('#btn-add-linea').addEventListener('click', () => {
+  $('#lineas').insertAdjacentHTML('beforeend', editorLinea({
+    id: `linea-${Date.now()}`, nombre: 'Nueva línea', peso: 5, color: '#495057', activo: true, palabras: [], codigos: [], exclusiones: [],
+  }));
 });
-$('#perfiles').addEventListener('click', (e) => {
-  if (e.target.dataset.acc === 'quitar' && confirm('¿Quitar este perfil?')) e.target.closest('.perfil-ed').remove();
+$('#lineas').addEventListener('click', (e) => {
+  if (e.target.dataset.acc === 'quitar' && confirm('¿Quitar esta línea?')) e.target.closest('.linea-ed').remove();
 });
-
-const horaValida = (v, porDefecto) => {
-  const n = Number(v);
-  return v !== '' && Number.isInteger(n) && n >= 0 && n <= 23 ? n : porDefecto;
-};
 
 function leerConfig() {
+  const vigilancia = {
+    lineas: $$('#lineas .linea-ed').map((el) => {
+      const c = (k) => $(`[data-f="${k}"]`, el);
+      return {
+        id: el.dataset.id, nombre: c('nombre').value, peso: c('peso').value, color: c('color').value, activo: c('activo').checked,
+        palabras: separar(c('palabras').value), codigos: separar(c('codigos').value), exclusiones: separar(c('exclusiones').value),
+      };
+    }),
+    departamentosPreferidos: $$('#c-deptos input:checked').map((i) => i.value),
+  };
+  for (const [id, ruta] of Object.entries({ ...NUMEROS, ...TEXTOS })) ponerRuta(vigilancia, ruta, $(`#${id}`).value);
+  for (const [id, ruta] of Object.entries(CASILLAS)) ponerRuta(vigilancia, ruta, $(`#${id}`).checked);
+  vigilancia.aviso.correos = separar($('#c-correos').value);
+  vigilancia.aviso.dias = $$('#c-dias input:checked').map((i) => Number(i.value));
   return {
+    vigilancia,
     alerta: {
-      activa: $('#c-activa').checked,
-      hora: $('#c-hora').value || '07:00',
-      dias: $$('#c-dias input:checked').map((i) => Number(i.value)),
-      diasAtras: Number($('#c-dias-atras').value) || 5,
-      puntajeMinimo: Number($('#c-puntaje').value) || 1,
-      valorMinimo: Number($('#c-valor').value) || 0,
       canal: canalElegido(),
-      telefonos: lineas($('#c-telefonos').value),
+      telefonos: separar($('#c-telefonos').value),
       grupos: [...(estado.gruposMarcados || new Map())].map(([id, nombre]) => ({ id, nombre })),
       plantilla: $('#c-plantilla').value.trim(),
       idioma: $('#c-idioma').value.trim() || 'es',
       maxMensajes: Number($('#c-max').value) || 10,
       maxProcesosWeb: Number($('#c-max-web').value) || 15,
-      avisarCierres: $('#c-cierres').checked,
-      cadaHoraActiva: $('#c-hora-activa').checked,
-      cadaHoraPuntaje: Number($('#c-hora-puntaje').value) || 15,
-      cadaHoraDesde: horaValida($('#c-hora-desde').value, 7),
-      cadaHoraHasta: horaValida($('#c-hora-hasta').value, 19),
     },
-    perfiles: $$('#perfiles .perfil-ed').map((el) => ({
-      id: el.dataset.id,
-      nombre: $('[data-f="nombre"]', el).value.trim() || 'Sin nombre',
-      peso: Number($('[data-f="peso"]', el).value) || 1,
-      activo: $('[data-f="activo"]', el).checked,
-      palabras: lineas($('[data-f="palabras"]', el).value),
-    })),
-    exclusiones: lineas($('#c-exclusiones').value),
-    modalidades: $$('#c-modalidades input:checked').map((i) => i.value),
-    departamentos: $$('#c-deptos input:checked').map((i) => i.value),
   };
+}
+
+/** Guarda lo que está en pantalla. Devuelve false si hay algo por corregir. */
+async function guardarConfig() {
+  const datos = leerConfig();
+  const { lineas, aviso } = datos.vigilancia;
+  if (!lineas.some((l) => l.activo && (l.palabras.length || l.codigos.length))) { toast('Deje al menos una línea activa con palabras o códigos', true); return false; }
+  if (!aviso.dias.length) { toast('Marque al menos un día para el aviso, o desactívelo', true); return false; }
+  estado.ajustes = await api('/api/ajustes', { method: 'PUT', body: datos });
+  const perdidos = aviso.correos.filter((c) => !estado.ajustes.vigilancia.aviso.correos.includes(c));
+  pintarConfig();
+  pintarFiltrosBusqueda();
+  if (perdidos.length) { toast(`Guardado, pero estos correos no son válidos: ${perdidos.join(', ')}`, true); return false; }
+  return true;
 }
 
 $('#form-config').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const datos = leerConfig();
-  if (!datos.modalidades.length) { toast('Marque al menos una modalidad', true); return; }
   try {
-    estado.ajustes = await api('/api/ajustes', { method: 'PUT', body: datos });
-    pintarFiltrosBusqueda();
-    toast('Configuración guardada');
+    if (await guardarConfig()) toast('Configuración guardada. Las líneas y los filtros se aplican en la siguiente consulta.');
   } catch (err) {
     toast(err.message, true);
   }
 });
 
 $('#btn-restaurar').addEventListener('click', async () => {
-  if (!confirm('¿Volver a los perfiles, exclusiones y alerta iniciales? Se pierden los cambios.')) return;
-  estado.ajustes = await api('/api/ajustes/restaurar', { method: 'POST' });
-  pintarConfig();
-  pintarFiltrosBusqueda();
-  toast('Valores iniciales restaurados');
+  if (!confirm('¿Volver a las líneas, pesos y umbrales iniciales? Se conservan los destinatarios, las horas y WhatsApp.')) return;
+  try {
+    estado.ajustes = await api('/api/ajustes/restaurar', { method: 'POST' });
+    pintarConfig();
+    pintarFiltrosBusqueda();
+    toast('Valores iniciales restaurados');
+  } catch (err) { toast(err.message, true); }
+});
+
+$('#btn-vista-aviso').addEventListener('click', async () => {
+  try {
+    const { asunto, html } = await api('/api/aviso/vista');
+    $('#aviso-asunto').textContent = asunto;
+    $('#aviso-html').srcdoc = html;
+    $('#dialogo-aviso').showModal();
+  } catch (err) { toast(err.message, true); }
+});
+
+$('#btn-probar-correo').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try {
+    const { enviado } = await api('/api/aviso/probar', { method: 'POST' });
+    toast(`Prueba enviada a ${enviado}`);
+  } catch (err) { toast(err.message, true); } finally { e.target.disabled = false; }
 });
 
 $('#btn-probar').addEventListener('click', async (e) => {
   e.target.disabled = true;
   try {
     // Guarda primero para probar con lo que está en pantalla.
-    estado.ajustes = await api('/api/ajustes', { method: 'PUT', body: leerConfig() });
+    if (!(await guardarConfig())) return;
     const r = await api('/api/alertas/probar', { method: 'POST' });
     toast(`Prueba enviada: ${r.enviado.join(' y ')}`);
   } catch (err) {
@@ -913,11 +555,12 @@ async function cargarEjecuciones() {
     <tr>
       <td>${esc(fmtFecha(new Date(f.inicio)))}</td>
       <td>${esc(f.origen)}${f.por && f.por !== 'sistema' ? `<div class="ayuda" style="margin:0">${esc(f.por)}</div>` : ''}</td>
-      <td class="num">${f.encontrados}</td>
-      <td class="num">${f.nuevos}</td>
-      <td>${esc(f.enviado || '—')}</td>
+      <td class="num">${f.encontrados ?? '—'}</td>
+      <td class="num">${f.nuevos ?? '—'}</td>
+      <td>${f.datasetActualizado ? esc(fmtFecha(f.datasetActualizado)) : '—'}</td>
+      <td>${f.ultimaPublicacion ? esc(fmtFecha(fechaUtc(f.ultimaPublicacion))) : '—'}</td>
       <td>${esc(f.error || (f.fin ? '' : 'en curso…'))}</td>
-    </tr>`).join('') : '<tr><td colspan="6" class="ayuda">Aún no hay ejecuciones.</td></tr>';
+    </tr>`).join('') : '<tr><td colspan="7" class="ayuda">Aún no hay consultas.</td></tr>';
 }
 
 // ---------- sesión ----------
@@ -971,7 +614,7 @@ $('#btn-salir').addEventListener('click', () => signOut(auth));
 async function iniciar() {
   avisoLogin('Sesión iniciada. Cargando el radar…');
   try {
-    [estado.ajustes] = await Promise.all([api('/api/ajustes'), cargarInfo()]);
+    [estado.ajustes] = await Promise.all([api('/api/ajustes'), api('/api/estado').then((i) => { estado.info = i; })]);
   } catch (e) {
     console.error('[iniciar]', e);
     const motivo = e.status === 403 || e.status === 401
@@ -987,14 +630,13 @@ async function iniciar() {
   mostrar('app');
   $('#usuario').textContent = estado.info.usuario?.email || '';
   pintarFiltrosBusqueda();
-  pintarFiltroSeg();
   // Panorama: por defecto, el mes en curso.
   const hoy = new Date();
   $('#p-desde').value = new Date(hoy.getFullYear(), hoy.getMonth(), 1).toLocaleDateString('en-CA');
   $('#p-hasta').value = hoy.toLocaleDateString('en-CA');
   cargarFrescura();
-  const inicial = location.hash.slice(1);
-  activarTab(TABS.includes(inicial) ? inicial : 'bandeja');
+  window.addEventListener('hashchange', navegar);
+  navegar();
 }
 
 onAuthStateChanged(auth, (usuario) => {

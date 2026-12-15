@@ -31,6 +31,8 @@ export const proyecto = cuenta.project_id;
 export const col = {
   config: db.collection('secop_config'),
   procesos: db.collection('secop_procesos'),
+  plazosCortos: db.collection('secop_plazos_cortos'),
+  fuera: db.collection('secop_fuera'),
   ejecuciones: db.collection('secop_ejecuciones'),
   envios: db.collection('secop_envios'),
   // Sesión de WhatsApp Web (Baileys): documento "radar" + subcolección "auth" con las credenciales.

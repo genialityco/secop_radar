@@ -1,19 +1,29 @@
 // Persistencia en Firestore (colecciones secop_*).
 //
-//   secop_config/ajustes        configuración (perfiles, exclusiones, alerta)
-//   secop_procesos/{idProceso}  procesos detectados o seguidos, con estado interno e historial
-//   secop_ejecuciones/{auto}    cada revisión de SECOP (para métricas e historial)
-//   secop_envios/{auto}         cada mensaje de WhatsApp enviado o fallido
+//   secop_config/ajustes             configuración (líneas, pesos, aviso, WhatsApp)
+//   secop_config/ultima_consulta     día y resultado de la última consulta que terminó bien
+//   secop_procesos/{idProceso}       procesos del tablero, con estado interno e historial
+//   secop_plazos_cortos/{portafolio} registro de procesos con plazo corto
+//   secop_fuera/{día}_{parte}        lo de nuestras líneas que no pasó los filtros, por día de publicación
+//   secop_ejecuciones/{auto}         cada consulta a SECOP (para métricas e historial)
+//   secop_envios/{auto}              cada correo o mensaje de WhatsApp enviado o fallido
 //
 // Las consultas evitan combinar filtros con orden para no necesitar índices compuestos.
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
-import { ESTADOS_INTERNOS, ESTADOS_SEGUIMIENTO } from '@secop/shared';
+import { diaColombia, ESTADOS_EN_CURSO, ESTADOS_INTERNOS, MOTIVOS_DESCARTE } from '@secop/shared';
 import { db, col } from './firebase.js';
-import { DEFAULTS } from './defaults.js';
+import { DEFAULTS, VIGILANCIA, normalizarVigilancia } from './defaults.js';
 
 const LOTE = 400; // Firestore admite hasta 500 escrituras por lote
 
-const CAMPOS_INTERNOS = ['primeraVez', 'alertadoEn', 'estadoInterno', 'responsable', 'notas', 'actualizado', 'historial', 'seguidoPor', 'archivado'];
+// Estados que se revisan en cada consulta ("cotizando" es el nombre anterior de "interesante").
+const ACTIVOS = ['nuevo', ...ESTADOS_EN_CURSO, 'cotizando'];
+const guardadoComo = (estado) => (estado === 'interesante' ? ['interesante', 'cotizando'] : [estado]);
+
+const CAMPOS_INTERNOS = ['id', 'primeraVez', 'alertadoEn', 'diaDeteccion', 'avisoPendiente', 'estadoInterno', 'motivoDescarte', 'responsable', 'notas',
+  'actualizado', 'historial', 'seguidoPor', 'archivado', 'cambios', 'ejecucionId',
+  // Se calculan al leer (ver enriquecer en vigilancia.js)
+  'puntaje', 'detallePuntaje', 'diasCierre', 'diasOtorgados', 'plazoCorto'];
 
 /** Convierte Timestamps a texto ISO para enviar al navegador. */
 function aJson(valor) {
@@ -23,7 +33,11 @@ function aJson(valor) {
   return valor;
 }
 
-const docAProceso = (d) => aJson({ id: d.id, ...d.data() });
+function docAProceso(d) {
+  const p = aJson({ ...d.data(), id: d.id });
+  if (p.estadoInterno === 'cotizando') p.estadoInterno = 'interesante';
+  return p;
+}
 
 /** Solo los datos que vienen de SECOP y del puntaje (sin el estado interno). */
 function datosSecop(p) {
@@ -41,88 +55,162 @@ const usuarioCorto = (u) => (u ? u.email || u.uid : 'sistema');
 // ---------- Ajustes ----------
 export async function getAjustes() {
   const snap = await col.config.doc('ajustes').get();
-  const guardado = snap.exists ? snap.data() : {};
+  const guardado = snap.exists ? aJson(snap.data()) : {};
+  const antes = guardado.alerta || {};
+  const v = guardado.vigilancia || {};
   return {
-    ...structuredClone(DEFAULTS),
     ...guardado,
-    alerta: { ...DEFAULTS.alerta, ...(guardado.alerta || {}) },
-    bonusModalidad: guardado.bonusModalidad || { ...DEFAULTS.bonusModalidad },
+    alerta: { ...DEFAULTS.alerta, ...antes },
+    vigilancia: normalizarVigilancia({
+      ...v,
+      // Configuración anterior a la vigilancia por líneas: se respeta si la alerta estaba apagada y la revisión de cada hora.
+      aviso: { activo: antes.activa ?? true, ...(v.aviso || {}) },
+      cadaHora: {
+        activa: antes.cadaHoraActiva ?? false, desde: antes.cadaHoraDesde, hasta: antes.cadaHoraHasta, ...(v.cadaHora || {}),
+      },
+    }),
   };
 }
 
-export async function setAjustes(nuevos, usuario) {
+export async function setAjustes({ alerta, vigilancia }, usuario) {
   const actual = await getAjustes();
-  const merged = {
+  const nuevos = {
     ...actual,
-    ...nuevos,
-    alerta: { ...actual.alerta, ...(nuevos.alerta || {}) },
+    alerta: { ...actual.alerta, ...(alerta || {}) },
+    vigilancia: normalizarVigilancia({ ...actual.vigilancia, ...(vigilancia || {}) }),
   };
-  await col.config.doc('ajustes').set({ ...merged, actualizado: FieldValue.serverTimestamp(), actualizadoPor: usuarioCorto(usuario) });
-  return merged;
-}
-
-export async function restaurarAjustes() {
-  await col.config.doc('ajustes').delete();
+  await col.config.doc('ajustes').set({ ...nuevos, actualizado: FieldValue.serverTimestamp(), actualizadoPor: usuarioCorto(usuario) });
   return getAjustes();
 }
 
-// ---------- Procesos ----------
-async function existentes(ids) {
-  const conocidos = new Set();
-  for (let i = 0; i < ids.length; i += 300) {
-    const refs = ids.slice(i, i + 300).map((id) => col.procesos.doc(id));
-    if (!refs.length) continue;
-    const snaps = await db.getAll(...refs, { fieldMask: ['estadoInterno'] });
-    for (const s of snaps) if (s.exists) conocidos.add(s.id);
-  }
-  return conocidos;
+/** Vuelve a las líneas, pesos y umbrales iniciales. Conserva destinatarios, horas y WhatsApp. */
+export async function restaurarAjustes(usuario) {
+  const { vigilancia } = await getAjustes();
+  const { consulta, aviso, cadaHora } = vigilancia;
+  return setAjustes({ vigilancia: { ...structuredClone(VIGILANCIA), consulta, aviso, cadaHora } }, usuario);
 }
 
-/**
- * Guarda los procesos encontrados por una revisión. Los nuevos se crean con estado "nuevo";
- * a los que ya existían solo se les actualizan los datos de SECOP y el puntaje.
- * Devuelve el conjunto de ids que eran nuevos.
- */
-export async function guardarEncontrados(procesos, { ejecucionId } = {}) {
-  const conocidos = await existentes(procesos.map((p) => p.id));
-  const ahora = FieldValue.serverTimestamp();
-  for (let i = 0; i < procesos.length; i += LOTE) {
+// ---------- Procesos ----------
+/** Lo que la consulta diaria vuelve a revisar: sin revisar y en curso. */
+export async function procesosActivos() {
+  const snap = await col.procesos.where('estadoInterno', 'in', ACTIVOS).get();
+  return snap.docs.map(docAProceso);
+}
+
+/** Procesos ya guardados (en cualquier estado) de esos portafolios o con esos ids. */
+export async function buscarGuardados({ portafolios, ids }) {
+  const encontrados = new Map();
+  for (let i = 0; i < portafolios.length; i += 30) {
+    const snap = await col.procesos.where('portafolio', 'in', portafolios.slice(i, i + 30)).get();
+    for (const d of snap.docs) encontrados.set(d.id, docAProceso(d));
+  }
+  // Los guardados antes de tener el portafolio solo se encuentran por id.
+  const faltan = ids.filter((id) => !encontrados.has(id));
+  for (let i = 0; i < faltan.length; i += 300) {
+    const snaps = await db.getAll(...faltan.slice(i, i + 300).map((id) => col.procesos.doc(id)));
+    for (const d of snaps) if (d.exists) encontrados.set(d.id, docAProceso(d));
+  }
+  return [...encontrados.values()];
+}
+
+async function escribirEnLotes(lista, escribir) {
+  for (let i = 0; i < lista.length; i += LOTE) {
     const lote = db.batch();
-    for (const p of procesos.slice(i, i + LOTE)) {
-      const ref = col.procesos.doc(p.id);
-      if (conocidos.has(p.id)) {
-        lote.set(ref, { ...datosSecop(p), actualizado: ahora }, { merge: true });
-      } else {
-        lote.set(ref, {
-          ...datosSecop(p),
-          primeraVez: ahora,
-          alertadoEn: ahora,
-          ejecucionId: ejecucionId || null,
-          estadoInterno: 'nuevo',
-          responsable: '',
-          notas: '',
-          historial: [],
-          actualizado: ahora,
-        });
-      }
-    }
+    for (const x of lista.slice(i, i + LOTE)) escribir(lote, x);
     await lote.commit();
   }
-  return new Set(procesos.map((p) => p.id).filter((id) => !conocidos.has(id)));
 }
 
-/** Pasa a seguimiento un proceso visto en Buscar (lo crea si no existía). */
-export async function seguirProceso(p, usuario) {
-  const ref = col.procesos.doc(p.id);
+const iguales = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Crea los procesos nuevos del tablero. */
+export const crearProcesos = (procesos, { dia, ejecucionId }) => escribirEnLotes(procesos, (lote, p) => lote.set(col.procesos.doc(p.id), {
+  ...datosSecop(p),
+  idSecop: p.id,
+  primeraVez: FieldValue.serverTimestamp(),
+  diaDeteccion: dia,
+  avisoPendiente: true, // hasta que salga en un correo: si el envío falla, va en el siguiente
+  ejecucionId,
+  estadoInterno: 'nuevo',
+  responsable: '',
+  notas: '',
+  historial: [],
+  actualizado: FieldValue.serverTimestamp(),
+}));
+
+/**
+ * Actualiza los datos de SECOP de procesos ya guardados, sin tocar lo que marcó el equipo.
+ * cambios: [{ guardado, datos, cambios }]. Solo escribe los que traen algo distinto.
+ */
+export async function actualizarProcesos(lista) {
+  const distintos = lista.map(({ guardado, datos, cambios }) => {
+    const nuevos = { ...datosSecop(datos), idSecop: datos.id };
+    const dif = Object.fromEntries(Object.entries(nuevos).filter(([k, v]) => v !== undefined && !iguales(v, guardado[k])));
+    return { id: guardado.id, dif, cambios };
+  }).filter((x) => Object.keys(x.dif).length);
+  await escribirEnLotes(distintos, (lote, { id, dif, cambios }) => lote.update(col.procesos.doc(id), {
+    ...dif,
+    ...(cambios.length ? { cambios: FieldValue.arrayUnion(...cambios) } : {}),
+    actualizado: FieldValue.serverTimestamp(),
+  }));
+  return distintos.length;
+}
+
+export const marcarAvisados = (ids) => escribirEnLotes(ids, (lote, id) => lote.update(col.procesos.doc(id), { avisoPendiente: false }));
+
+// ---------- Plazos cortos y lo que quedó por fuera ----------
+/** Agrega al registro los plazos cortos que no estaban. Devuelve cuántos eran nuevos. */
+export async function registrarPlazosCortos(lista) {
+  const nuevos = [];
+  for (let i = 0; i < lista.length; i += 300) {
+    const parte = lista.slice(i, i + 300);
+    const snaps = await db.getAll(...parte.map((x) => col.plazosCortos.doc(x.id)));
+    snaps.forEach((s, k) => { if (!s.exists) nuevos.push(parte[k]); });
+  }
+  await escribirEnLotes(nuevos, (lote, { id, ...x }) => lote.set(col.plazosCortos.doc(id), { ...x, detectado: FieldValue.serverTimestamp() }));
+  return nuevos.length;
+}
+
+/** Plazos cortos que ya habían cerrado al aparecer en datos abiertos y no han salido en un aviso. */
+export async function plazosCerradosPendientes() {
+  const snap = await col.plazosCortos.where('avisoPendiente', '==', true).get();
+  return snap.docs.map((d) => aJson({ ...d.data(), id: d.id }));
+}
+export const marcarPlazosAvisados = (ids) => escribirEnLotes(ids, (lote, id) => lote.update(col.plazosCortos.doc(id), { avisoPendiente: false }));
+
+const POR_PARTE = 1000; // un documento admite 1 MB
+/** porDia: Map día → filas compactas. Van como texto JSON: así Firestore no indexa cada campo de cada fila. */
+export async function guardarFuera(porDia) {
+  const documentos = [...porDia].flatMap(([dia, filas]) => {
+    const partes = Math.max(1, Math.ceil(filas.length / POR_PARTE));
+    return Array.from({ length: partes }, (_, n) => ({
+      id: `${dia}_${n}`, dia, partes, total: filas.length, datos: JSON.stringify(filas.slice(n * POR_PARTE, (n + 1) * POR_PARTE)),
+    }));
+  });
+  for (const { id, ...x } of documentos) await col.fuera.doc(id).set({ ...x, actualizado: FieldValue.serverTimestamp() });
+}
+
+export async function leerFuera(dia) {
+  const primera = await col.fuera.doc(`${dia}_0`).get();
+  if (!primera.exists) return [];
+  const resto = Array.from({ length: primera.get('partes') - 1 }, (_, i) => col.fuera.doc(`${dia}_${i + 1}`));
+  const partes = resto.length ? await db.getAll(...resto) : [];
+  return [primera, ...partes].filter((d) => d.exists).flatMap((d) => JSON.parse(d.get('datos')));
+}
+
+/** Pasa a seguimiento un proceso visto en Buscar o en "Fuera de filtros" (lo crea si no existía). */
+export async function seguirProceso(p, usuario, estado = 'revisar') {
+  const [guardado] = await buscarGuardados({ portafolios: p.portafolio ? [p.portafolio] : [], ids: [p.id] });
+  const ref = col.procesos.doc(guardado?.id || p.id);
   const fecha = new Date();
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const de = snap.exists ? snap.get('estadoInterno') : null;
-    const cambio = { fecha, de, a: 'interesante', por: usuarioCorto(usuario) };
+    const cambio = { fecha, de, a: estado, por: usuarioCorto(usuario) };
     if (snap.exists) {
       tx.set(ref, {
         ...datosSecop(p),
-        estadoInterno: 'interesante',
+        estadoInterno: estado,
         historial: FieldValue.arrayUnion(cambio),
         actualizado: FieldValue.serverTimestamp(),
       }, { merge: true });
@@ -130,8 +218,8 @@ export async function seguirProceso(p, usuario) {
       tx.set(ref, {
         ...datosSecop(p),
         primeraVez: FieldValue.serverTimestamp(),
-        alertadoEn: null,
-        estadoInterno: 'interesante',
+        estadoInterno: estado,
+        diaDeteccion: diaColombia(fecha),
         seguidoPor: usuarioCorto(usuario),
         responsable: '',
         notas: '',
@@ -140,7 +228,7 @@ export async function seguirProceso(p, usuario) {
       });
     }
   });
-  return obtenerProceso(p.id);
+  return obtenerProceso(ref.id);
 }
 
 export async function obtenerProceso(id) {
@@ -148,20 +236,17 @@ export async function obtenerProceso(id) {
   return snap.exists ? docAProceso(snap) : null;
 }
 
-/**
- * estado: uno de ESTADOS_INTERNOS, o 'seguimiento' (todos menos nuevos y descartados).
- */
-export async function listarProcesos({ estado = 'seguimiento' } = {}) {
-  const q = estado === 'seguimiento'
-    ? col.procesos.where('estadoInterno', 'in', ESTADOS_SEGUIMIENTO)
-    : col.procesos.where('estadoInterno', '==', estado);
-  const snap = await q.get();
+export async function listarProcesos({ estado }) {
+  const snap = await col.procesos.where('estadoInterno', 'in', guardadoComo(estado)).get();
   return snap.docs.map(docAProceso);
 }
 
-export async function actualizarSeguimiento(id, { estadoInterno, responsable, notas }, usuario) {
+export async function actualizarSeguimiento(id, { estadoInterno, motivoDescarte, responsable, notas }, usuario) {
   if (estadoInterno && !ESTADOS_INTERNOS.includes(estadoInterno)) {
     throw Object.assign(new Error(`Estado no válido: ${estadoInterno}`), { status: 400 });
+  }
+  if (estadoInterno === 'descartado' && !Object.hasOwn(MOTIVOS_DESCARTE, motivoDescarte || '')) {
+    throw Object.assign(new Error('Elija el motivo del descarte'), { status: 400 });
   }
   const ref = col.procesos.doc(id);
   await db.runTransaction(async (tx) => {
@@ -173,7 +258,9 @@ export async function actualizarSeguimiento(id, { estadoInterno, responsable, no
     const de = snap.get('estadoInterno');
     if (estadoInterno && estadoInterno !== de) {
       cambios.estadoInterno = estadoInterno;
-      cambios.historial = FieldValue.arrayUnion({ fecha: new Date(), de, a: estadoInterno, por: usuarioCorto(usuario) });
+      const motivo = estadoInterno === 'descartado' ? MOTIVOS_DESCARTE[motivoDescarte] : null;
+      cambios.motivoDescarte = estadoInterno === 'descartado' ? motivoDescarte : FieldValue.delete();
+      cambios.historial = FieldValue.arrayUnion({ fecha: new Date(), de, a: estadoInterno, por: usuarioCorto(usuario), ...(motivo ? { motivo } : {}) });
     }
     tx.update(ref, cambios);
   });
@@ -193,32 +280,36 @@ export async function guardarAvance(avance) {
 }
 
 /**
- * Archiva como "vencido" lo que seguía en la Bandeja sin revisar y ya cerró o se adjudicó.
- * Solo si sigue en "nuevo" (si alguien lo movió mientras tanto, no se toca).
+ * Cambios de estado que hace el sistema: un proceso sin revisar que ya no cumple los filtros pasa a
+ * "vencido", y vuelve a "nuevo" si los cumple otra vez (una adenda que amplía el cierre, una palabra
+ * nueva). Si alguien lo movió mientras tanto, no se toca.
  */
-export async function archivarVencidos(lista) {
-  let archivados = 0;
+export async function moverPorSistema(lista) {
+  let movidos = 0;
   for (let i = 0; i < lista.length; i += 20) {
-    const r = await Promise.allSettled(lista.slice(i, i + 20).map(({ id, motivo }) => db.runTransaction(async (tx) => {
+    const r = await Promise.allSettled(lista.slice(i, i + 20).map(({ id, de, a, motivo }) => db.runTransaction(async (tx) => {
       const ref = col.procesos.doc(id);
       const snap = await tx.get(ref);
-      if (!snap.exists || snap.get('estadoInterno') !== 'nuevo') return false;
+      if (!snap.exists || snap.get('estadoInterno') !== de) return false;
       tx.update(ref, {
-        estadoInterno: 'vencido',
-        archivado: { fecha: new Date(), motivo },
-        historial: FieldValue.arrayUnion({ fecha: new Date(), de: 'nuevo', a: 'vencido', por: 'sistema', motivo }),
+        estadoInterno: a,
+        archivado: a === 'vencido' ? { fecha: new Date(), motivo } : FieldValue.delete(),
+        ...(a === 'vencido' ? { avisoPendiente: false } : {}),
+        historial: FieldValue.arrayUnion({ fecha: new Date(), de, a, por: 'sistema', motivo }),
         actualizado: FieldValue.serverTimestamp(),
       });
       return true;
     })));
-    archivados += r.filter((x) => x.status === 'fulfilled' && x.value).length;
+    const fallidos = r.filter((x) => x.status === 'rejected');
+    if (fallidos.length) console.error(`[consulta] ${fallidos.length} cambios de estado fallaron:`, fallidos[0].reason?.message);
+    movidos += r.filter((x) => x.status === 'fulfilled' && x.value).length;
   }
-  return archivados;
+  return movidos;
 }
 
 export async function conteoPorEstado() {
   const pares = await Promise.all(ESTADOS_INTERNOS.map(async (e) => {
-    const r = await col.procesos.where('estadoInterno', '==', e).count().get();
+    const r = await col.procesos.where('estadoInterno', 'in', guardadoComo(e)).count().get();
     return [e, r.data().count];
   }));
   return Object.fromEntries(pares);
@@ -239,10 +330,12 @@ export async function terminarEjecucion(id, datos) {
   await col.ejecuciones.doc(id).set({ ...datos, fin: FieldValue.serverTimestamp() }, { merge: true });
 }
 
-/** Para las revisiones de cada hora que no encontraron nada: no llenan el historial. */
-export async function borrarEjecucion(id) {
-  await col.ejecuciones.doc(id).delete();
+const refUltima = () => col.config.doc('ultima_consulta');
+export async function getUltimaConsulta() {
+  const snap = await refUltima().get();
+  return snap.exists ? aJson(snap.data()) : null;
 }
+export const setUltimaConsulta = (datos) => refUltima().set({ ...datos, fin: FieldValue.serverTimestamp() });
 
 export async function listarEjecuciones(limite = 20) {
   const snap = await col.ejecuciones.orderBy('inicio', 'desc').limit(limite).get();

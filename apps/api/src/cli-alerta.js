@@ -1,19 +1,23 @@
-// Ejecuta la alerta una sola vez y termina (cron del sistema, GitHub Actions, etc.).
-//   npm run alerta                  → busca, guarda y envía por WhatsApp
-//   npm run alerta -- --sin-envio   → busca y guarda, sin enviar
-//   npm run alerta -- --cada-hora   → revisión de cada hora: solo lo nuevo con puntaje alto
+// Corre la vigilancia una sola vez y termina (cron del sistema, GitHub Actions, etc.).
+//   npm run alerta                  → consulta SECOP, guarda y envía el aviso
+//   npm run alerta -- --sin-envio   → consulta y guarda, sin enviar
 import './env.js';
-import { ejecutarAlerta } from './alertas.js';
+import { enviarAviso } from './aviso.js';
+import { ejecutarConsulta } from './consulta.js';
 
 const enviar = !process.argv.includes('--sin-envio');
-const horaria = process.argv.includes('--cada-hora');
+let error = null;
 try {
-  const r = await ejecutarAlerta({ origen: horaria ? 'cli cada hora' : 'cli', enviar, horaria });
-  console.log(`Relevantes: ${r.encontrados} · Nuevos: ${r.nuevos} · Por cerrar: ${r.porCerrar} · ${r.enviado || 'Sin envío'}`);
+  const r = await ejecutarConsulta({ origen: 'cli' });
+  console.log(`Revisados: ${r.consultados} · Abiertos: ${r.encontrados} · Nuevos: ${r.nuevos} · Archivados: ${r.archivados}`);
   if (r.error) console.error(`Avisos: ${r.error}`);
   for (const p of r.nuevosProcesos.slice(0, 30)) console.log(`  [${p.puntaje}] ${p.nombre.slice(0, 90)} — ${p.entidad}`);
-  process.exit(0); // cierra las conexiones abiertas de Firestore
 } catch (e) {
-  console.error('Error:', e.message);
-  process.exit(1);
+  error = e.message;
+  console.error('Error:', error);
 }
+if (enviar) {
+  const a = await enviarAviso({ error });
+  console.log(`${a.asunto} · correo ${a.correoOk ? 'enviado' : 'no enviado'}${a.errores.length ? ` · ${a.errores.join(' | ')}` : ''}`);
+}
+process.exit(error ? 1 : 0); // cierra las conexiones abiertas de Firestore

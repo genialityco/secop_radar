@@ -37,125 +37,65 @@
     </div>
   </header>
 
-  <nav class="pestanas" role="tablist">
-    <button data-tab="bandeja" class="activa">Bandeja <span id="cnt-nuevo" class="contador"></span></button>
+  <nav class="pestanas" aria-label="Secciones">
+    <button data-tab="tablero" class="activa">Tablero</button>
     <button data-tab="buscar">Buscar</button>
-    <button data-tab="seguimiento">Seguimiento <span id="cnt-seg" class="contador"></span></button>
+    <button data-tab="fuera">Fuera de filtros</button>
     <button data-tab="metricas">Métricas</button>
     <button data-tab="panorama">Panorama</button>
     <button data-tab="config">Configuración</button>
   </nav>
 
   <main>
-    <!-- BANDEJA -->
-    <section id="tab-bandeja" class="tab activa">
-      <div id="kpis" class="kpis"></div>
-      <div class="barra">
-        <h2>Nuevas oportunidades</h2>
-        <div class="barra-der">
-          <label>Ordenar
-            <select id="orden-bandeja">
-              <option value="puntaje">Mayor puntaje</option>
-              <option value="cierre">Cierre más próximo</option>
-              <option value="cierre-desc">Cierre más lejano</option>
-              <option value="publicado">Publicados más recientes</option>
-              <option value="publicado-asc">Publicados más antiguos</option>
-              <option value="valor-desc">Mayor valor</option>
-              <option value="valor-asc">Menor valor</option>
-              <option value="entidad">Entidad (A–Z)</option>
-              <option value="ubicacion">Departamento y ciudad (A–Z)</option>
-            </select>
-          </label>
+    <!-- TABLERO -->
+    <section id="tab-tablero" class="tab activa">
+      <div id="resumen" class="kpis kpis-4"></div>
+      <div id="aviso-datos" class="aviso" hidden></div>
+
+      <div id="tablero-lista">
+        <div class="barra">
+          <div id="vistas" class="vistas" role="group" aria-label="Vistas del tablero"></div>
+          <button id="f-exportar" class="btn" type="button">Exportar a Excel (CSV)</button>
         </div>
-      </div>
-      <p class="ayuda">Lo que encontró la alerta diaria y nadie ha revisado todavía. Márquelo como <b>interesante</b> o <b>descártelo</b> para que salga de aquí.</p>
-      <div class="panel filtros-bandeja">
-        <div class="filtros" id="filtros-bandeja">
-          <div class="campo">
-            <label for="fb-texto">Buscar</label>
-            <input id="fb-texto" type="search" placeholder="Nombre, entidad o descripción">
-          </div>
-          <div class="campo">
-            <label for="fb-depto">Departamento</label>
-            <select id="fb-depto"></select>
-          </div>
-          <div class="campo">
-            <label for="fb-ciudad">Ciudad</label>
-            <select id="fb-ciudad"></select>
-          </div>
-          <div class="campo">
-            <label for="fb-modalidad">Modalidad</label>
-            <select id="fb-modalidad"></select>
-          </div>
-          <div class="campo">
-            <label for="fb-perfil">Perfil</label>
-            <select id="fb-perfil"></select>
-          </div>
-          <div class="campo">
-            <label for="fb-cierre">Cierre</label>
-            <select id="fb-cierre">
-              <option value="">Cualquiera</option>
-              <option value="48h">Cierra en menos de 48 h</option>
-              <option value="7d">Cierra en los próximos 7 días</option>
-              <option value="15d">Cierra en los próximos 15 días</option>
-              <option value="con">Con fecha de cierre</option>
-              <option value="sin">Sin fecha de cierre (ver en SECOP)</option>
-            </select>
-          </div>
-          <div class="campo">
-            <label for="fb-publicado">Publicado</label>
-            <select id="fb-publicado">
-              <option value="">Cualquier fecha</option>
-              <option value="1">Último día</option>
-              <option value="3">Últimos 3 días</option>
-              <option value="7">Última semana</option>
-              <option value="15">Últimos 15 días</option>
-              <option value="30">Último mes</option>
-            </select>
-          </div>
-          <div class="campo">
-            <label for="fb-puntaje">Puntaje mínimo</label>
-            <input id="fb-puntaje" type="number" min="0" step="1" placeholder="0">
-          </div>
-          <div class="campo">
-            <label for="fb-valor-min">Valor mínimo (COP)</label>
-            <input id="fb-valor-min" type="number" min="0" step="1000000" placeholder="0">
-          </div>
-          <div class="campo">
-            <label for="fb-valor-max">Valor máximo (COP)</label>
-            <input id="fb-valor-max" type="number" min="0" step="1000000" placeholder="sin límite">
-          </div>
-          <div class="campo ancho fila">
-            <label class="check"><input id="ocultar-cerrados" type="checkbox" checked> Ocultar los cerrados o ya adjudicados</label>
-            <label class="check"><input id="fb-sin-valor" type="checkbox"> Incluir los que no tienen valor</label>
-            <span class="espacio"></span>
-            <span id="fb-resumen" class="ayuda" style="margin:0"></span>
-            <button id="fb-limpiar" class="btn peq" type="button">Limpiar filtros</button>
-            <button id="fb-descartar" class="btn peq peligro" type="button" title="Marca como descartados todos los que cumplen los filtros (en todas las páginas)">Descartar los filtrados</button>
+        <p id="vista-ayuda" class="ayuda"></p>
+        <div class="panel filtros-tablero">
+          <div class="filtros" id="filtros">
+            <div class="campo"><label for="f-texto">Buscar</label><input id="f-texto" type="search" placeholder="Nombre, entidad o referencia"></div>
+            <div class="campo"><label for="f-linea">Línea</label><select id="f-linea"></select></div>
+            <div class="campo"><label for="f-depto">Departamento</label><select id="f-depto"></select></div>
+            <div class="campo"><label for="f-estado">Estado</label><select id="f-estado"></select></div>
+            <div class="campo"><label for="f-responsable">Responsable</label><select id="f-responsable"></select></div>
+            <div class="campo"><label for="f-valor-min">Valor desde (COP)</label><input id="f-valor-min" type="number" min="0" step="1000000" placeholder="0"></div>
+            <div class="campo"><label for="f-valor-max">Valor hasta (COP)</label><input id="f-valor-max" type="number" min="0" step="1000000" placeholder="sin límite"></div>
+            <div class="campo ancho fila">
+              <label class="check"><input id="f-urgentes" type="checkbox"> <span id="f-urgentes-texto">Solo los que cierran en 48 h</span></label>
+              <label class="check"><input id="f-cortos" type="checkbox"> Solo plazo corto</label>
+              <span class="espacio"></span>
+              <span id="f-resumen" class="ayuda" style="margin:0" aria-live="polite"></span>
+              <button id="f-limpiar" class="btn peq" type="button">Limpiar filtros</button>
+              <button id="f-descartar" class="btn peq peligro" type="button">Descartar los filtrados</button>
+            </div>
           </div>
         </div>
       </div>
-      <div id="lista-bandeja" class="lista"></div>
-      <nav id="pag-bandeja" class="paginacion" aria-label="Páginas de la Bandeja" hidden>
+      <button id="volver" class="btn" type="button" hidden>← Volver al tablero</button>
+      <div id="lista" class="lista"></div>
+      <nav id="paginacion" class="paginacion" aria-label="Páginas" hidden>
         <span id="pag-info" class="pag-info"></span>
         <div id="pag-botones" class="pag-botones"></div>
         <label>Por página
-          <select id="pag-tamano">
-            <option value="10">10</option>
-            <option value="20" selected>20</option>
-            <option value="50">50</option>
-            <option value="100">100</option>
-          </select>
+          <select id="pag-tamano"><option>10</option><option selected>20</option><option>50</option><option>100</option></select>
         </label>
       </nav>
+      <datalist id="responsables"></datalist>
     </section>
 
     <!-- BUSCAR -->
     <section id="tab-buscar" class="tab">
       <form id="form-buscar" class="panel filtros">
         <div class="campo ancho">
-          <label for="b-texto">Búsqueda libre <small>(opcional, separe con comas; si la deja vacía usa los perfiles)</small></label>
-          <input id="b-texto" placeholder="ej.: tótem, realidad virtual, congreso">
+          <label for="b-texto">Búsqueda libre <small>(opcional, separe con comas; si la deja vacía usa las líneas)</small></label>
+          <input id="b-texto" placeholder="ej.: salud mental, motobomba, diplomado">
         </div>
         <div class="campo">
           <label for="b-dias">Publicados en los últimos</label>
@@ -181,15 +121,15 @@
         </div>
         <div class="campo">
           <label for="b-modalidad">Modalidad</label>
-          <select id="b-modalidad"><option value="">Las de la configuración</option></select>
+          <select id="b-modalidad"><option value="">Todas</option></select>
         </div>
         <div class="campo ancho">
-          <span class="etiqueta">Perfiles</span>
-          <div id="b-perfiles" class="chips-check"></div>
+          <span class="etiqueta">Líneas</span>
+          <div id="b-lineas" class="chips-check"></div>
         </div>
         <div class="campo ancho fila">
           <label class="check"><input id="b-abiertos" type="checkbox" checked> Solo procesos abiertos (sin adjudicación)</label>
-          <label class="check"><input id="b-excluidos" type="checkbox"> Mostrar también los excluidos</label>
+          <label class="check"><input id="b-fuera" type="checkbox"> Mostrar también los que no pasan los filtros</label>
           <span class="espacio"></span>
           <button class="btn primario" type="submit">Buscar en SECOP</button>
         </div>
@@ -198,19 +138,20 @@
       <div id="lista-buscar" class="lista"></div>
     </section>
 
-    <!-- SEGUIMIENTO -->
-    <section id="tab-seguimiento" class="tab">
-      <div class="barra">
-        <h2>Seguimiento</h2>
-        <div class="barra-der">
-          <label>Estado <select id="filtro-seg"></select></label>
-        </div>
+    <!-- FUERA DE FILTROS -->
+    <section id="tab-fuera" class="tab">
+      <h2>Fuera de filtros</h2>
+      <p class="ayuda">Procesos que coinciden con alguna línea pero no llegaron al tablero, y por qué. Sirve para revisar que no se escape nada y afinar la configuración.</p>
+      <div class="panel filtros">
+        <div class="campo"><label for="x-dia">Publicados el</label><input id="x-dia" type="date"></div>
+        <div class="campo"><label for="x-motivo">Motivo</label><select id="x-motivo"></select></div>
+        <div class="campo"><label for="x-linea">Línea</label><select id="x-linea"></select></div>
+        <div class="campo"><label for="x-texto">Buscar</label><input id="x-texto" type="search" placeholder="Nombre o entidad"></div>
       </div>
+      <p id="x-resumen" class="ayuda"></p>
       <div class="tabla-envoltura">
-        <table class="tabla" id="tabla-seg">
-          <thead>
-            <tr><th>Proceso</th><th>Modalidad / valor</th><th>Cierre</th><th>Estado</th><th>Responsable</th><th>Notas</th></tr>
-          </thead>
+        <table class="tabla" id="tabla-fuera">
+          <thead><tr><th>Proceso</th><th>Línea</th><th>Modalidad / valor</th><th>Cierre</th><th>Motivo</th><th></th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -239,7 +180,7 @@
       <form id="form-panorama" class="panel filtros">
         <div class="campo ancho">
           <label for="p-palabras">Palabras en el nombre del proceso (separadas por comas)</label>
-          <input id="p-palabras" value="bienestar, fin de año, cierre de gestión, navideño, evento">
+          <input id="p-palabras" value="salud mental, promoción de la salud, adulto mayor, residuos, capacitación">
         </div>
         <div class="campo"><label for="p-desde">Desde</label><input id="p-desde" type="date"></div>
         <div class="campo"><label for="p-hasta">Hasta</label><input id="p-hasta" type="date"></div>
@@ -255,27 +196,65 @@
     <section id="tab-config" class="tab">
       <form id="form-config">
         <div class="panel">
-          <h2>Alerta diaria</h2>
+          <h2>Consulta y aviso diario</h2>
+          <div id="aviso-correo" class="aviso" hidden></div>
           <div class="filtros">
-            <div class="campo fila"><label class="check"><input id="c-activa" type="checkbox"> Alerta activada</label></div>
-            <div class="campo"><label for="c-hora">Hora (Colombia)</label><input id="c-hora" type="time"></div>
-            <div class="campo ancho">
-              <span class="etiqueta">Días</span>
-              <div id="c-dias" class="chips-check"></div>
+            <div class="campo ancho fila"><label class="check"><input id="c-activo" type="checkbox"> Enviar el aviso diario</label></div>
+            <div class="campo"><label for="c-hora-consulta">Hora de la consulta a SECOP</label><input id="c-hora-consulta" type="time" required></div>
+            <div class="campo"><label for="c-hora">Hora del aviso</label><input id="c-hora" type="time" required></div>
+            <div class="campo"><label for="c-destacados">Procesos destacados en el aviso</label><input id="c-destacados" type="number" min="1" max="20"></div>
+            <div class="campo"><label for="c-dias-atras">Días hacia atrás que revisa</label><input id="c-dias-atras" type="number" min="3" max="45"></div>
+            <div class="campo ancho"><span class="etiqueta">Días del aviso <small>(la consulta corre todos los días; lo del fin de semana llega en el siguiente aviso)</small></span><div id="c-dias" class="chips-check"></div></div>
+            <div class="campo ancho"><label for="c-correos">Correos que reciben el aviso <small>(separados por comas)</small></label><textarea id="c-correos" rows="2" placeholder="ana@empresa.com, luis@empresa.com"></textarea></div>
+            <div class="campo"><label for="c-tecnico">Responsable técnico <small>(recibe las fallas)</small></label><input id="c-tecnico" type="email" placeholder="tecnico@empresa.com"></div>
+            <div class="campo ancho fila">
+              <label class="check"><input id="c-whatsapp" type="checkbox"> Enviar también un mensaje corto por WhatsApp (conteos y enlace)</label>
+              <span class="espacio"></span>
+              <button type="button" id="btn-vista-aviso" class="btn peq">Ver el aviso de hoy</button>
+              <button type="button" id="btn-probar-correo" class="btn peq">Enviarme una prueba por correo</button>
             </div>
-            <div class="campo"><label for="c-dias-atras">Revisar publicaciones de los últimos (días)</label><input id="c-dias-atras" type="number" min="1" max="30"></div>
-            <div class="campo"><label for="c-puntaje">Puntaje mínimo para avisar</label><input id="c-puntaje" type="number" min="1" max="50"></div>
-            <div class="campo"><label for="c-valor">Valor mínimo (COP, 0 = todos)</label><input id="c-valor" type="number" min="0" step="1000000"></div>
-            <div class="campo fila ancho"><label class="check"><input id="c-cierres" type="checkbox"> Recordar procesos en seguimiento que cierran en menos de 48 horas</label></div>
           </div>
         </div>
 
         <div class="panel">
-          <h2>Revisión cada hora</h2>
-          <p class="ayuda">Además de la alerta diaria, revisa cada hora (a los :30, los mismos días) y avisa de inmediato lo nuevo con puntaje alto. Lo que se avisa aquí ya no se repite en la alerta diaria. Los datos abiertos de SECOP se cargan una vez al día, a una hora variable: esta revisión avisa poco después de cada carga.</p>
+          <div class="barra">
+            <h2>Líneas que vigilamos</h2>
+            <button type="button" id="btn-add-linea" class="btn">+ Agregar línea</button>
+          </div>
+          <p class="ayuda">Un proceso entra a una línea si coincide con una palabra <b>o</b> un código, y sale si tiene una palabra de exclusión. Las tildes, las mayúsculas y los plurales no importan. Un código terminado en 00 cubre todos sus productos. Los cambios se aplican en la siguiente consulta.</p>
+          <div id="lineas"></div>
+        </div>
+
+        <div class="panel">
+          <h2>Puntaje de prioridad</h2>
+          <p class="ayuda">Cuánto aporta cada factor. Si no suman 100, se reparten en proporción.</p>
           <div class="filtros">
-            <div class="campo fila"><label class="check"><input id="c-hora-activa" type="checkbox"> Revisión cada hora activada</label></div>
-            <div class="campo"><label for="c-hora-puntaje">Puntaje mínimo para avisar de inmediato</label><input id="c-hora-puntaje" type="number" min="1" max="50"></div>
+            <div class="campo"><label for="c-p-dias">Días para ofertar</label><input id="c-p-dias" type="number" min="0" max="100"></div>
+            <div class="campo"><label for="c-p-competencia">Competencia</label><input id="c-p-competencia" type="number" min="0" max="100"></div>
+            <div class="campo"><label for="c-p-valor">Valor</label><input id="c-p-valor" type="number" min="0" max="100"></div>
+            <div class="campo"><label for="c-p-linea">Peso de la línea</label><input id="c-p-linea" type="number" min="0" max="100"></div>
+          </div>
+          <h2 class="mt">Filtros y umbrales</h2>
+          <div class="filtros">
+            <div class="campo"><label for="c-valor-min">Valor mínimo (COP)</label><input id="c-valor-min" type="number" min="0" step="any"></div>
+            <div class="campo"><label for="c-valor-max">Valor que da el máximo (COP)</label><input id="c-valor-max" type="number" min="1" step="any"></div>
+            <div class="campo"><label for="c-plazo-max">Días hábiles que dan el máximo</label><input id="c-plazo-max" type="number" min="1" max="60"></div>
+            <div class="campo"><label for="c-competencia-max">Interesados que dan cero en competencia</label><input id="c-competencia-max" type="number" min="1" max="200"></div>
+            <div class="campo"><label for="c-corto">Plazo corto: días hábiles o menos</label><input id="c-corto" type="number" min="0" max="30"></div>
+            <div class="campo"><label for="c-por-cerrar">Vista Por cerrar: días hábiles</label><input id="c-por-cerrar" type="number" min="1" max="60"></div>
+            <div class="campo"><label for="c-pronto">«Cierran pronto»: horas</label><input id="c-pronto" type="number" min="1" max="240"></div>
+            <div class="campo"><label for="c-bono">Puntos extra por departamento preferido</label><input id="c-bono" type="number" min="0" max="50"></div>
+          </div>
+          <h2 class="mt">Departamentos preferidos <small>(ninguno = todo el país por igual)</small></h2>
+          <div id="c-deptos" class="chips-check"></div>
+        </div>
+
+        <div class="panel">
+          <h2>Avisar entre un aviso y otro</h2>
+          <p class="ayuda">Cada hora (a los :30) mira si datos.gov.co cargó datos nuevos. Si los hay, consulta de nuevo y avisa de inmediato por WhatsApp los de puntaje alto.</p>
+          <div class="filtros">
+            <div class="campo fila"><label class="check"><input id="c-hora-activa" type="checkbox"> Activado</label></div>
+            <div class="campo"><label for="c-hora-puntaje">Puntaje mínimo (0 a 100)</label><input id="c-hora-puntaje" type="number" min="0" max="100"></div>
             <div class="campo"><label for="c-hora-desde">Desde las (hora, 0–23)</label><input id="c-hora-desde" type="number" min="0" max="23"></div>
             <div class="campo"><label for="c-hora-hasta">Hasta las (hora, 0–23)</label><input id="c-hora-hasta" type="number" min="0" max="23"></div>
           </div>
@@ -292,16 +271,16 @@
                 <label><input type="radio" name="c-canal" value="web"> WhatsApp Web (número vinculado, permite grupos)</label>
               </div>
             </div>
-            <div class="campo ancho"><label for="c-telefonos">Números que reciben la alerta (separados por comas)</label><input id="c-telefonos" placeholder="573001234567, 3109876543"></div>
+            <div class="campo ancho"><label for="c-telefonos">Números que reciben el mensaje (separados por comas)</label><input id="c-telefonos" placeholder="573001234567, 3109876543"></div>
 
             <!-- Canal API oficial -->
             <div class="campo" data-canal="meta"><label for="c-plantilla">Plantilla aprobada en Meta (nombre)</label><input id="c-plantilla" placeholder="radar_secop_nueva_info"></div>
             <div class="campo" data-canal="meta"><label for="c-idioma">Idioma de la plantilla</label><input id="c-idioma" placeholder="es"></div>
-            <div class="campo" data-canal="meta"><label for="c-max">Máximo de mensajes por número en cada alerta</label><input id="c-max" type="number" min="1" max="50"></div>
-            <div class="campo ancho" data-canal="meta"><p class="ayuda" style="margin:0">La plantilla debe tener un solo parámetro en el cuerpo, por ejemplo: <i>Hola, apareció esta nueva información en el Radar SECOP: {{1}}</i>. Cada oportunidad se envía como un mensaje con <i>{{1}}</i> = nombre · entidad · modalidad · valor · cierre · enlace. Cada mensaje tiene costo en Meta.</p></div>
+            <div class="campo" data-canal="meta"><label for="c-max">Máximo de mensajes por número en la revisión de cada hora</label><input id="c-max" type="number" min="1" max="50"></div>
+            <div class="campo ancho" data-canal="meta"><p class="ayuda" style="margin:0">La plantilla debe tener un solo parámetro en el cuerpo, por ejemplo: <i>Hola, apareció esta nueva información en el Radar SECOP: {{1}}</i>. El aviso diario es un solo mensaje por número, con los conteos y el enlace al tablero. Cada mensaje tiene costo en Meta.</p></div>
 
             <!-- Canal WhatsApp Web -->
-            <div class="campo" data-canal="web"><label for="c-max-web">Oportunidades en cada resumen</label><input id="c-max-web" type="number" min="1" max="40"></div>
+            <div class="campo" data-canal="web"><label for="c-max-web">Procesos en el resumen de cada hora</label><input id="c-max-web" type="number" min="1" max="40"></div>
             <div class="campo ancho" data-canal="web">
               <div class="wa-web">
                 <div>
@@ -321,7 +300,7 @@
             </div>
             <div class="campo ancho" data-canal="web">
               <div class="barra" style="margin:0">
-                <span class="etiqueta">Grupos que reciben la alerta</span>
+                <span class="etiqueta">Grupos que reciben el mensaje</span>
                 <button type="button" id="wa-grupos-cargar" class="btn peq">Cargar grupos del número</button>
               </div>
               <div id="c-grupos" class="chips-check"></div>
@@ -329,40 +308,18 @@
           </div>
         </div>
 
-        <div class="panel">
-          <div class="barra">
-            <h2>Perfiles de búsqueda</h2>
-            <button type="button" id="btn-add-perfil" class="btn">+ Agregar perfil</button>
-          </div>
-          <p class="ayuda">Cada palabra encontrada suma el <b>peso</b> del perfil (el doble si está en el nombre del proceso). Escriba las palabras con tildes: así coinciden con y sin tilde. Los plurales se reconocen solos.</p>
-          <div id="perfiles"></div>
-        </div>
-
-        <div class="panel">
-          <h2>Exclusiones</h2>
-          <p class="ayuda">Si el nombre del proceso contiene alguna de estas expresiones, no se muestra.</p>
-          <textarea id="c-exclusiones" rows="4"></textarea>
-        </div>
-
-        <div class="panel">
-          <h2>Modalidades a consultar</h2>
-          <div id="c-modalidades" class="chips-check"></div>
-          <h2 class="mt">Departamentos <small>(ninguno marcado = todo el país)</small></h2>
-          <div id="c-deptos" class="chips-check"></div>
-        </div>
-
         <div class="acciones">
-          <button type="button" id="btn-restaurar" class="btn">Restaurar valores iniciales</button>
-          <button type="button" id="btn-probar" class="btn">Enviar mensaje de prueba</button>
+          <button type="button" id="btn-restaurar" class="btn">Restaurar líneas y puntajes iniciales</button>
+          <button type="button" id="btn-probar" class="btn">Probar WhatsApp</button>
           <button type="submit" class="btn primario">Guardar configuración</button>
         </div>
       </form>
 
       <div class="panel">
-        <h2>Últimas ejecuciones</h2>
+        <h2>Últimas consultas</h2>
         <div class="tabla-envoltura">
           <table class="tabla" id="tabla-ejec">
-            <thead><tr><th>Inicio</th><th>Origen</th><th>Relevantes</th><th>Nuevos</th><th>Enviado por</th><th>Avisos</th></tr></thead>
+            <thead><tr><th>Inicio</th><th>Origen</th><th class="num">Abiertos</th><th class="num">Nuevos</th><th>datos.gov.co cargó</th><th>Proceso más reciente</th><th>Avisos</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -371,6 +328,17 @@
   </main>
   </div>
 
+  <dialog id="dialogo-descarte" class="dialogo">
+    <form method="dialog">
+      <h2 id="descarte-titulo">¿Por qué se descarta?</h2>
+      <div id="descarte-motivos" class="opciones"></div>
+      <div class="acciones" style="margin:0"><button class="btn" value="">Cancelar</button><button class="btn primario" value="ok">Descartar</button></div>
+    </form>
+  </dialog>
+  <dialog id="dialogo-aviso" class="dialogo ancho">
+    <div class="barra"><h2 id="aviso-asunto"></h2><form method="dialog"><button class="btn peq">Cerrar</button></form></div>
+    <iframe id="aviso-html" title="Vista previa del aviso" sandbox="allow-popups"></iframe>
+  </dialog>
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
   <div id="toast" class="toast" hidden></div>
   <script src="/src/main.js" type="module"></script>
