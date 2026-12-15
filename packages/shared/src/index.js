@@ -1,23 +1,36 @@
 // Constantes y utilidades que comparten la API y el frontend.
 
+export * from './habiles.js';
+
+// Los cinco estados del equipo, el resultado de lo ofertado (ganado / perdido) y "vencido",
+// que lo pone el sistema cuando un proceso sin revisar deja de cumplir los filtros.
 export const ESTADOS_INTERNOS = [
-  'nuevo', 'interesante', 'cotizando', 'ofertado', 'ganado', 'perdido', 'descartado', 'vencido',
+  'nuevo', 'revisar', 'interesante', 'ofertado', 'ganado', 'perdido', 'descartado', 'vencido',
 ];
 
 export const ETIQUETA_ESTADO = {
   nuevo: 'Nuevo',
-  interesante: 'Interesante',
-  cotizando: 'Cotizando',
+  revisar: 'Revisar',
+  interesante: 'Me interesa',
   ofertado: 'Ofertado',
   ganado: 'Ganado',
   perdido: 'Perdido',
   descartado: 'Descartado',
-  // Lo archiva el sistema: estaba en la Bandeja sin revisar y ya cerró o se adjudicó.
   vencido: 'Vencido (archivado)',
+  cotizando: 'Cotizando', // estado anterior: hoy equivale a "Me interesa" (queda en historiales)
 };
 
-/** Estados que cuentan como "en seguimiento" (ni nuevos ni descartados). */
-export const ESTADOS_SEGUIMIENTO = ['interesante', 'cotizando', 'ofertado', 'ganado', 'perdido'];
+/** Los que el equipo está trabajando (vista Mis procesos). */
+export const ESTADOS_EN_CURSO = ['revisar', 'interesante', 'ofertado'];
+
+/** Por qué se descarta un proceso: sirve para afinar palabras y códigos cada mes. */
+export const MOTIVOS_DESCARTE = {
+  linea: 'No es de nuestra línea',
+  valor: 'Valor bajo',
+  requisito: 'Requisito que no cumplimos',
+  plazo: 'Plazo imposible',
+  otro: 'Otro',
+};
 
 export const MODALIDADES = [
   'Mínima cuantía',
@@ -56,6 +69,9 @@ export const BUSCADOR_SECOP = 'https://community.secop.gov.co/Public/Tendering/C
 
 /** El enlace si lleva al aviso del proceso; '' si es la página de inicio de sesión u otra. */
 export const enlaceDirectoSecop = (url) => (/[?&]noticeUID=/i.test(url || '') ? url : '');
+
+/** "$45.000.000", completo y con separador de miles. */
+export const pesosCompletos = (v) => (v ? `$${Math.round(v).toLocaleString('es-CO')}` : 'Sin valor');
 
 /** Enlace del proceso, o el buscador público de SECOP si aún no lo hay. */
 export const enlaceSecop = (p) => enlaceDirectoSecop(p?.url) || BUSCADOR_SECOP;

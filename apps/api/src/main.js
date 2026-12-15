@@ -1,15 +1,19 @@
 import './env.js';
 import cors from 'cors';
 import express from 'express';
-import { DEPARTAMENTOS, ESTADOS_INTERNOS, MODALIDADES } from '@secop/shared';
+import { DEPARTAMENTOS, diaColombia, ESTADOS_INTERNOS, MODALIDADES } from '@secop/shared';
 import { proyecto } from './firebase.js';
 import { requiereSesion } from './auth.js';
 import {
-  getAjustes, setAjustes, restaurarAjustes, listarProcesos, seguirProceso, actualizarSeguimiento,
-  conteoPorEstado, listarEjecuciones,
+  actualizarSeguimiento, getAjustes, getUltimaConsulta, leerFuera, listarEjecuciones, listarProcesos, obtenerProceso,
+  procesosActivos, restaurarAjustes, seguirProceso, setAjustes,
 } from './store.js';
-import { buscarProcesos, panorama, ultimaPublicacion } from './secop.js';
-import { ejecutarAlerta, iniciarProgramacion } from './alertas.js';
+import { buscarProcesos, panorama, traerPor, ultimaPublicacion } from './secop.js';
+import { agruparFases, clasificar, enriquecer, motivoFuera } from './vigilancia.js';
+import { ejecutarConsulta } from './consulta.js';
+import { enviarAvisoDePrueba, textoAtraso, vistaPrevia } from './aviso.js';
+import { correoConfigurado } from './correo.js';
+import { iniciarProgramacion } from './alertas.js';
 import { enviarPrueba } from './notificar.js';
 import { metaConfigurado } from './whatsapp/meta.js';
 import {
@@ -49,21 +53,32 @@ const error400 = (msg) => Object.assign(new Error(msg), { status: 400 });
 
 api.get('/estado', envolver(async (req) => ({
   usuario: req.usuario,
+  correo: correoConfigurado(),
   whatsapp: { meta: metaConfigurado(), web: estadoWeb() },
   token: Boolean(process.env.SOCRATA_APP_TOKEN),
   alertaProgramada: process.env.ALERTA_PROGRAMADA === 'true',
   estados: ESTADOS_INTERNOS,
   modalidades: MODALIDADES,
   departamentos: DEPARTAMENTOS,
-  conteo: await conteoPorEstado(),
-  ultimaEjecucion: (await listarEjecuciones(1))[0] || null,
 })));
+
+// ---------- tablero ----------
+const conPuntaje = async (procesos) => {
+  const { vigilancia } = await getAjustes();
+  return procesos.map((p) => enriquecer(p, vigilancia));
+};
+const idValido = (id) => typeof id === 'string' && id && !id.includes('/');
+
+api.get('/tablero', envolver(async () => {
+  const [procesos, ultima] = await Promise.all([procesosActivos().then(conPuntaje), getUltimaConsulta()]);
+  return { procesos, ultimaConsulta: ultima && { ...ultima, atraso: textoAtraso(ultima) }, hoy: diaColombia(Date.now()) };
+}));
 
 api.get('/dataset', envolver(async () => ({ ultimaPublicacion: await ultimaPublicacion() })));
 
 api.get('/ajustes', envolver(async () => getAjustes()));
 api.put('/ajustes', envolver(async (req) => setAjustes(req.body || {}, req.usuario)));
-api.post('/ajustes/restaurar', envolver(async () => restaurarAjustes()));
+api.post('/ajustes/restaurar', envolver(async (req) => restaurarAjustes(req.usuario)));
 
 api.post('/buscar', envolver(async (req) => {
   const o = req.body || {};
@@ -76,9 +91,9 @@ api.post('/buscar', envolver(async (req) => {
     departamentos: o.departamentos?.length ? o.departamentos : undefined,
     valorMin: o.valorMin || undefined,
     valorMax: o.valorMax || undefined,
-    perfilesIds: o.perfilesIds,
+    lineasIds: o.lineasIds,
     texto: o.texto,
-    incluirExcluidos: Boolean(o.incluirExcluidos),
+    incluirFuera: Boolean(o.incluirFuera),
   });
 }));
 
@@ -89,40 +104,82 @@ api.post('/panorama', envolver(async (req) => {
   return panorama({ palabras, desde: o.desde, hasta: o.hasta, soloAbiertos: Boolean(o.soloAbiertos) });
 }));
 
+// Un estado completo (descartados, vencidos…): el tablero solo carga los activos.
 api.get('/procesos', envolver(async (req) => {
-  const estado = req.query.estado || 'seguimiento';
-  if (estado !== 'seguimiento' && !ESTADOS_INTERNOS.includes(estado)) throw error400('Estado no válido');
-  return listarProcesos({ estado });
+  const { estado } = req.query;
+  if (!ESTADOS_INTERNOS.includes(estado)) throw error400('Estado no válido');
+  return conPuntaje(await listarProcesos({ estado }));
 }));
 
+api.get('/procesos/:id', envolver(async (req) => {
+  const p = await obtenerProceso(req.params.id);
+  if (!p) throw Object.assign(new Error('Ese proceso no está en el tablero'), { status: 404 });
+  return (await conPuntaje([p]))[0];
+}));
+
+// Trae al tablero un proceso visto en Buscar o en "Fuera de filtros". Los datos se piden a SECOP, no al navegador.
 api.post('/procesos', envolver(async (req) => {
-  const p = req.body;
-  if (!p?.id || typeof p.id !== 'string' || p.id.includes('/')) throw error400('Falta el id del proceso');
-  return seguirProceso(p, req.usuario);
+  const { id } = req.body || {};
+  if (!idValido(id)) throw error400('Falta el id del proceso');
+  const [fila] = await traerPor('id', [id]);
+  if (!fila) throw Object.assign(new Error('SECOP ya no publica ese proceso'), { status: 404 });
+  const filas = fila.portafolio ? await traerPor('portafolio', [fila.portafolio]) : [fila];
+  const [p] = agruparFases(filas).values();
+  const { vigilancia } = await getAjustes();
+  const c = clasificar(p, vigilancia.lineas);
+  const guardado = await seguirProceso({ ...p, lineas: c.lineas, motivoFuera: motivoFuera(p, c, vigilancia) }, req.usuario);
+  return enriquecer(guardado, vigilancia);
+}));
+
+// Lo de nuestras líneas que no pasó los filtros, por día de publicación
+api.get('/fuera', envolver(async (req) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(req.query.dia || '')) throw error400('Falta el día (AAAA-MM-DD)');
+  return leerFuera(req.query.dia);
 }));
 
 // Cambio de estado de varios a la vez (p. ej. "Descartar los mostrados" en la Bandeja)
 api.post('/procesos/lote', envolver(async (req) => {
-  const { ids, estadoInterno } = req.body || {};
+  const { ids, estadoInterno, motivoDescarte } = req.body || {};
   if (!Array.isArray(ids) || !ids.length) throw error400('Faltan los procesos');
   if (ids.length > 2000) throw error400('Máximo 2000 procesos a la vez');
   if (!ESTADOS_INTERNOS.includes(estadoInterno)) throw error400('Estado no válido');
-  const validos = ids.filter((id) => typeof id === 'string' && id && !id.includes('/'));
+  const validos = ids.filter(idValido);
   const actualizados = [];
   let errores = 0;
   for (let i = 0; i < validos.length; i += 20) {
     const lote = validos.slice(i, i + 20);
-    const r = await Promise.allSettled(lote.map((id) => actualizarSeguimiento(id, { estadoInterno }, req.usuario)));
+    const r = await Promise.allSettled(lote.map((id) => actualizarSeguimiento(id, { estadoInterno, motivoDescarte }, req.usuario)));
     r.forEach((x, k) => (x.status === 'fulfilled' ? actualizados.push(lote[k]) : errores++));
   }
   return { actualizados, errores };
 }));
 
-api.patch('/procesos/:id', envolver(async (req) => actualizarSeguimiento(req.params.id, req.body || {}, req.usuario)));
+api.patch('/procesos/:id', envolver(async (req) => (
+  (await conPuntaje([await actualizarSeguimiento(req.params.id, req.body || {}, req.usuario)]))[0]
+)));
 
-api.post('/alertas/ejecutar', envolver(async (req) => {
-  const r = await ejecutarAlerta({ origen: 'manual', enviar: req.body?.enviar !== false, usuario: req.usuario });
-  return { ...r, nuevosProcesos: undefined };
+// ---------- consulta y aviso ----------
+// Tarda cerca de un minuto: se deja corriendo y el tablero pregunta cómo va.
+const manual = { enCurso: false, resultado: null, error: null };
+api.post('/consulta', envolver(async (req) => {
+  if (!manual.enCurso) {
+    Object.assign(manual, { enCurso: true, resultado: null, error: null });
+    ejecutarConsulta({ origen: 'manual', usuario: req.usuario })
+      .then(({ nuevosProcesos, ...r }) => { manual.resultado = r; })
+      .catch((e) => { console.error('[consulta manual]', e); manual.error = e.message; })
+      .finally(() => { manual.enCurso = false; });
+  }
+  return manual;
+}));
+api.get('/consulta', envolver(async () => manual));
+
+api.get('/aviso/vista', envolver(async () => vistaPrevia()));
+api.post('/aviso/probar', envolver(async (req) => {
+  if (!req.usuario.email) throw error400('Su usuario no tiene correo');
+  try {
+    await enviarAvisoDePrueba(req.usuario.email);
+  } catch (e) { throw error400(e.message); }
+  return { enviado: req.usuario.email };
 }));
 
 api.get('/alertas/ejecuciones', envolver(async () => listarEjecuciones(30)));

@@ -52,6 +52,22 @@ services:
       - key: SECOP_ARCHIVOS_DATASETS
         scope: RUN_TIME
         value: dmgg-8hin
+      # Correo (Amazon SES): aviso diario y alertas técnicas
+      - key: AWS_ACCESS_KEY_ID
+        scope: RUN_TIME
+        type: SECRET
+      - key: AWS_SECRET_ACCESS_KEY
+        scope: RUN_TIME
+        type: SECRET
+      - key: AWS_REGION
+        scope: RUN_TIME
+        value: us-east-1
+      - key: AWS_SES_EMAIL_FROM
+        scope: RUN_TIME
+        value: alert@geniality.com.co
+      - key: AWS_SES_CONFIGURATION_SET
+        scope: RUN_TIME
+        value: ConfigurationSetSendEmail
       # WhatsApp, canal "API oficial" (Cloud API de Meta)
       - key: WHATSAPP_PHONE_NUMBER_ID
         scope: RUN_TIME
@@ -72,7 +88,7 @@ services:
       - key: WHATSAPP_WEB_ENABLED
         scope: RUN_TIME
         value: "true"
-      # Solo producción ejecuta la alerta programada
+      # Solo producción ejecuta la consulta y el aviso programados
       - key: ALERTA_PROGRAMADA
         scope: RUN_TIME
         value: "true"
